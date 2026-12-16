@@ -111,6 +111,8 @@ export default function StreetFighterGame() {
   const httpPollRef = useRef(null);
   const httpSeqRef = useRef(0);
   const clientIdRef = useRef('');
+  const transportRef = useRef('ws'); // ref avoids stale closures in keyboard & rAF loops
+  const readySyncRef = useRef(false);
 
   const [stage, setStage] = useState(1);
   const [gameMode, setGameMode] = useState('1p');
@@ -288,6 +290,39 @@ export default function StreetFighterGame() {
     return { fighter: null, keys: null }; // spectators cannot control fighters
   }
 
+  function emitStateSync() {
+    const s = simRef.current;
+    if (!s || s.gameMode !== 'online' || s.onlineRole !== 'host') return;
+    emitOnline({
+      type: 'state-sync',
+      isPlaying: s.isPlaying,
+      stage: s.stage,
+      p1Key: s.p1Key,
+      p2Key: s.p2Key,
+      currentRound: s.currentRound,
+      p1Wins: s.p1Wins,
+      p2Wins: s.p2Wins,
+      timer: s.timer,
+      roundOver: s.roundOver,
+      gameOver: s.gameOver,
+      koWinner: s.koWinner,
+      roundBannerText: s.roundBannerText,
+      roundBannerTimer: s.roundBannerTimer,
+      p1: {
+        x: Math.round(s.p1.x), y: Math.round(s.p1.y),
+        vx: Number(s.p1.vx.toFixed(2)), vy: Number(s.p1.vy.toFixed(2)),
+        dir: s.p1.dir, state: s.p1.state, stateTimer: s.p1.stateTimer,
+        hp: s.p1.hp, superMeter: s.p1.superMeter,
+      },
+      p2: {
+        x: Math.round(s.p2.x), y: Math.round(s.p2.y),
+        vx: Number(s.p2.vx.toFixed(2)), vy: Number(s.p2.vy.toFixed(2)),
+        dir: s.p2.dir, state: s.p2.state, stateTimer: s.p2.stateTimer,
+        hp: s.p2.hp, superMeter: s.p2.superMeter,
+      },
+    });
+  }
+
   function applyRemoteEvent(msg) {
     const s = simRef.current;
     if (!s || !msg) return;
@@ -299,28 +334,74 @@ export default function StreetFighterGame() {
     if (msg.type === 'input') {
       const targetKeys = senderSide === 'p2' ? s.p2Keys : s.keys;
       const targetFighter = senderSide === 'p2' ? s.p2 : s.p1;
-      if (msg.hold) targetKeys[msg.hold] = Boolean(msg.val);
+      if (msg.hold !== undefined) targetKeys[msg.hold] = Boolean(msg.val);
       if (msg.action) triggerAction(targetFighter, msg.action, true);
     } else if (msg.type === 'state-sync' && s.onlineRole !== 'host') {
+      if (msg.stage && msg.stage !== s.stage) {
+        s.stage = msg.stage;
+        setStage(msg.stage);
+      }
+      if (msg.p1Key && msg.p1Key !== s.p1Key && FIGHTERS[msg.p1Key]) {
+        s.p1Key = msg.p1Key;
+        setP1Key(msg.p1Key);
+        s.p1 = createFighter({ ...FIGHTERS[msg.p1Key], x: msg.p1?.x ?? 170, dir: msg.p1?.dir ?? 1 });
+      }
+      if (msg.p2Key && msg.p2Key !== s.p2Key && FIGHTERS[msg.p2Key]) {
+        s.p2Key = msg.p2Key;
+        setP2Key(msg.p2Key);
+        s.p2 = createFighter({ ...FIGHTERS[msg.p2Key], x: msg.p2?.x ?? 510, dir: msg.p2?.dir ?? -1 });
+      }
       if (msg.p1) {
         s.p1.x = msg.p1.x; s.p1.y = msg.p1.y; s.p1.hp = msg.p1.hp; s.p1.superMeter = msg.p1.superMeter;
+        if (typeof msg.p1.vx === 'number') s.p1.vx = msg.p1.vx;
+        if (typeof msg.p1.vy === 'number') s.p1.vy = msg.p1.vy;
+        if (msg.p1.dir) s.p1.dir = msg.p1.dir;
+        if (msg.p1.state) s.p1.state = msg.p1.state;
+        if (typeof msg.p1.stateTimer === 'number') s.p1.stateTimer = msg.p1.stateTimer;
       }
       if (msg.p2) {
         s.p2.x = msg.p2.x; s.p2.y = msg.p2.y; s.p2.hp = msg.p2.hp; s.p2.superMeter = msg.p2.superMeter;
+        if (typeof msg.p2.vx === 'number') s.p2.vx = msg.p2.vx;
+        if (typeof msg.p2.vy === 'number') s.p2.vy = msg.p2.vy;
+        if (msg.p2.dir) s.p2.dir = msg.p2.dir;
+        if (msg.p2.state) s.p2.state = msg.p2.state;
+        if (typeof msg.p2.stateTimer === 'number') s.p2.stateTimer = msg.p2.stateTimer;
       }
       if (typeof msg.timer === 'number') s.timer = msg.timer;
+      if (typeof msg.currentRound === 'number') s.currentRound = msg.currentRound;
+      if (typeof msg.p1Wins === 'number') s.p1Wins = msg.p1Wins;
+      if (typeof msg.p2Wins === 'number') s.p2Wins = msg.p2Wins;
+      if (typeof msg.roundOver === 'boolean') s.roundOver = msg.roundOver;
+      if (typeof msg.gameOver === 'boolean') {
+        s.gameOver = msg.gameOver;
+        setGameOverState(msg.gameOver);
+      }
+      if (typeof msg.koWinner === 'string') s.koWinner = msg.koWinner;
+      if (typeof msg.roundBannerText === 'string') s.roundBannerText = msg.roundBannerText;
+      if (typeof msg.roundBannerTimer === 'number') s.roundBannerTimer = msg.roundBannerTimer;
+
+      if (msg.isPlaying && !s.isPlaying) {
+        setOnlineOpen(false);
+        setSelectOpen(false);
+        startLoop(true);
+      } else if (msg.isPlaying === false && s.isPlaying) {
+        stopLoop(true);
+      } else if (!s.isPlaying) {
+        drawScene();
+      }
     } else if (msg.type === 'start') {
       setOnlineOpen(false);
       setSelectOpen(false);
       if (!s.isPlaying) startLoop(true);
+    } else if (msg.type === 'pause') {
+      if (s.isPlaying) stopLoop(true);
+    } else if (msg.type === 'reset') {
+      resetGame(true);
     } else if (msg.type === 'sync-pick') {
-      setP1Key(msg.p1Key);
-      setP2Key(msg.p2Key);
-      setStage(msg.stage);
-      s.p1Key = msg.p1Key;
-      s.p2Key = msg.p2Key;
-      s.stage = msg.stage;
-      resetGame();
+      if (msg.p1Key && FIGHTERS[msg.p1Key]) { setP1Key(msg.p1Key); s.p1Key = msg.p1Key; }
+      if (msg.p2Key && FIGHTERS[msg.p2Key]) { setP2Key(msg.p2Key); s.p2Key = msg.p2Key; }
+      if (msg.stage) { setStage(msg.stage); s.stage = msg.stage; }
+      resetGame(true);
     }
   }
 
@@ -331,7 +412,7 @@ export default function StreetFighterGame() {
     const enriched = { ...payload, player: s.onlineRole === 'guest' ? 'p2' : 'p1' };
     if (socketRef.current?.connected) {
       socketRef.current.emit('game-event', enriched);
-    } else if (transportKind === 'http') {
+    } else if (transportRef.current === 'http') {
       fetch('/api/room', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -341,7 +422,9 @@ export default function StreetFighterGame() {
   }
 
   function startHttpFallback(cleanRoom, cleanName) {
+    transportRef.current = 'http';
     setTransportKind('http');
+    readySyncRef.current = false;
     if (httpPollRef.current) clearInterval(httpPollRef.current);
 
     const joinHttp = async () => {
@@ -364,6 +447,10 @@ export default function StreetFighterGame() {
         httpSeqRef.current = data.seq || 0;
         const roleLabel = data.role === 'host' ? 'Player 1 (Left)' : data.role === 'guest' ? 'Player 2 (Right)' : 'Spectator';
         setOnlineStatus(`HTTP Room ${cleanRoom}: You are ${roleLabel} (${data.playersCount}/2 connected).`);
+        if (data.ready && data.role === 'host') {
+          readySyncRef.current = true;
+          emitStateSync();
+        }
         drawScene();
       } catch {
         setOnlineStatus(`Room ${cleanRoom} offline — unable to reach /api/room.`);
@@ -384,6 +471,13 @@ export default function StreetFighterGame() {
           setGuestName(data.guestName);
           if (simRef.current) simRef.current.guestName = data.guestName;
         }
+        if (data.ready && !readySyncRef.current) {
+          readySyncRef.current = true;
+          setOnlineStatus(`Room ${cleanRoom}: ${data.hostName} vs ${data.guestName} (2/2 Ready)! Click "▶ Continue to Room".`);
+          if (simRef.current?.onlineRole === 'host') emitStateSync();
+        } else if (!data.ready) {
+          readySyncRef.current = false;
+        }
         if (Array.isArray(data.events)) {
           data.events.forEach((ev) => {
             if (ev.seq > httpSeqRef.current) httpSeqRef.current = ev.seq;
@@ -391,7 +485,7 @@ export default function StreetFighterGame() {
           });
         }
       } catch {}
-    }, 95);
+    }, 90);
   }
 
   function connectRoom(targetRoom, customName) {
@@ -406,6 +500,7 @@ export default function StreetFighterGame() {
     if (httpPollRef.current) { clearInterval(httpPollRef.current); httpPollRef.current = null; }
     if (socketRef.current) socketRef.current.disconnect();
 
+    transportRef.current = 'ws';
     setTransportKind('ws');
     setOnlineStatus(`Connecting to Room ${clean}...`);
 
@@ -413,6 +508,7 @@ export default function StreetFighterGame() {
     socketRef.current = sock;
 
     sock.on('connect', () => {
+      transportRef.current = 'ws';
       setTransportKind('ws');
       sock.emit('join-room', { roomId: clean, clientId: clientIdRef.current, playerName: cleanName });
     });
@@ -441,6 +537,7 @@ export default function StreetFighterGame() {
       setOnlineStatus(ready
         ? `Room ${clean}: ${hN} vs ${gN} (2/2 Ready)! Click "▶ Continue to Room".`
         : `Room ${clean}: ${playersCount}/2 joined. Share Room ID "${clean}" or Invite Link.`);
+      if (ready && simRef.current?.onlineRole === 'host') emitStateSync();
       drawScene();
     });
 
@@ -464,7 +561,7 @@ export default function StreetFighterGame() {
     }
     if (socketRef.current?.connected) {
       socketRef.current.emit('update-name', { playerName: clean });
-    } else if (transportKind === 'http') {
+    } else if (transportRef.current === 'http') {
       fetch('/api/room', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -520,7 +617,7 @@ export default function StreetFighterGame() {
     setSuperReady(false);
   }
 
-  function resetGame() {
+  function resetGame(fromRemote = false) {
     const s = simRef.current;
     if (!s) return;
     s.p1Wins = 0; s.p2Wins = 0; s.p1MaxCombo = 0; s.p2MaxCombo = 0; s.p1KOs = 0; s.p2KOs = 0;
@@ -528,10 +625,11 @@ export default function StreetFighterGame() {
     setGameOverState(false);
     initRound(1);
     s.roundBannerText = ''; s.roundBannerTimer = 0;
-    stopLoop();
+    stopLoop(true);
+    if (!fromRemote && s.gameMode === 'online') emitOnline({ type: 'reset' });
   }
 
-  function stopLoop() {
+  function stopLoop(fromRemote = false) {
     const s = simRef.current;
     if (!s) return;
     s.isPlaying = false;
@@ -540,13 +638,14 @@ export default function StreetFighterGame() {
     audioRef.current?.stopBGM();
     if (s.rafId) { cancelAnimationFrame(s.rafId); s.rafId = null; }
     setIsPlaying(false);
+    if (!fromRemote && s.gameMode === 'online') emitOnline({ type: 'pause' });
     drawScene();
   }
 
   function startLoop(fromRemote = false) {
     const s = simRef.current;
     if (!s) return;
-    if (s.gameOver) resetGame();
+    if (!fromRemote && s.gameOver) resetGame(false);
     if (s.currentRound === 1 && s.p1Wins === 0 && s.p2Wins === 0 && s.p1.hp === s.p1.maxHp && s.timer === 93) {
       s.roundBannerText = 'ROUND 1 — FIGHT!';
       s.roundBannerTimer = 50;
@@ -804,17 +903,11 @@ export default function StreetFighterGame() {
     updateFighter(s.p1, s.p2, true);
     updateFighter(s.p2, s.p1, false);
 
-    // Host authoritative state sync in Online mode (~every 12 frames / 200ms)
+    // Host authoritative state sync in Online mode (~66ms WS / ~165ms HTTP)
     if (s.gameMode === 'online' && s.onlineRole === 'host') {
-      s.syncTick = (s.syncTick + 1) % 12;
-      if (s.syncTick === 0) {
-        emitOnline({
-          type: 'state-sync',
-          timer: s.timer,
-          p1: { x: Math.round(s.p1.x), y: Math.round(s.p1.y), hp: s.p1.hp, superMeter: s.p1.superMeter },
-          p2: { x: Math.round(s.p2.x), y: Math.round(s.p2.y), hp: s.p2.hp, superMeter: s.p2.superMeter },
-        });
-      }
+      const interval = transportRef.current === 'http' ? 10 : 4;
+      s.syncTick = (s.syncTick + 1) % interval;
+      if (s.syncTick === 0) emitStateSync();
     }
 
     if (s.roundOver && !s.gameOver && s.roundPauseFrames > 0) {
@@ -1287,7 +1380,7 @@ export default function StreetFighterGame() {
           >
             {isPlaying ? '⏸ Pause' : gameOverState ? '▶ Play Again' : '▶ Play'}
           </button>
-          <button onClick={resetGame} className="px-2.5 py-1 rounded bg-slate-900 border border-slate-700 font-semibold cursor-pointer">
+          <button onClick={() => resetGame(false)} className="px-2.5 py-1 rounded bg-slate-900 border border-slate-700 font-semibold cursor-pointer">
             Reset
           </button>
         </div>
@@ -1400,15 +1493,20 @@ export default function StreetFighterGame() {
                   key={f.key}
                   onClick={() => {
                     audioRef.current?.select();
+                    let nextP1 = p1Key;
+                    let nextP2 = p2Key;
                     if (pickTarget === 'p1') {
+                      nextP1 = f.key;
                       setP1Key(f.key);
                       if (simRef.current) simRef.current.p1Key = f.key;
                       setPickTarget('p2');
                     } else {
+                      nextP2 = f.key;
                       setP2Key(f.key);
                       if (simRef.current) simRef.current.p2Key = f.key;
                     }
                     resetGame();
+                    emitOnline({ type: 'sync-pick', p1Key: nextP1, p2Key: nextP2, stage });
                   }}
                   className={`p-1.5 rounded border-2 text-center cursor-pointer ${f.key === p1Key ? 'border-sky-400 bg-sky-950/50' : f.key === p2Key ? 'border-rose-400 bg-rose-950/50' : 'border-slate-700 bg-slate-900'}`}
                 >
@@ -1590,6 +1688,14 @@ export default function StreetFighterGame() {
                 emitOnline({ type: 'input', hold, val: true });
               }}
               onPointerUp={() => {
+                const s = simRef.current;
+                if (!s) return;
+                const { keys: myK } = getMyOnlineControls();
+                if (!myK) return;
+                myK[hold] = false;
+                emitOnline({ type: 'input', hold, val: false });
+              }}
+              onPointerCancel={() => {
                 const s = simRef.current;
                 if (!s) return;
                 const { keys: myK } = getMyOnlineControls();
