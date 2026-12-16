@@ -73,6 +73,20 @@ function createFighter(opts) {
   };
 }
 
+function getClientId() {
+  if (typeof window === 'undefined') return 'srv';
+  try {
+    let cid = sessionStorage.getItem('sf_client_id');
+    if (!cid) {
+      cid = 'C-' + Math.random().toString(36).slice(2, 10).toUpperCase();
+      sessionStorage.setItem('sf_client_id', cid);
+    }
+    return cid;
+  } catch {
+    return 'C-' + Math.random().toString(36).slice(2, 10).toUpperCase();
+  }
+}
+
 function loadLeaderboard() {
   const base = { fighters: {}, history: [] };
   Object.values(FIGHTERS).forEach((f) => {
@@ -94,9 +108,12 @@ function loadLeaderboard() {
 export default function StreetFighterGame() {
   const canvasRef = useRef(null);
   const socketRef = useRef(null);
+  const httpPollRef = useRef(null);
+  const httpSeqRef = useRef(0);
+  const clientIdRef = useRef('');
 
   const [stage, setStage] = useState(1);
-  const [gameMode, setGameMode] = useState('1p'); // '1p' | '2p' | 'online'
+  const [gameMode, setGameMode] = useState('1p');
   const [p1Key, setP1Key] = useState('ryu');
   const [p2Key, setP2Key] = useState('ken');
   const [pickTarget, setPickTarget] = useState('p1');
@@ -107,20 +124,24 @@ export default function StreetFighterGame() {
   const [gameOverState, setGameOverState] = useState(false);
   const [superReady, setSuperReady] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState(true);
+
   const [roomId, setRoomId] = useState('SF-1024');
   const [joinInput, setJoinInput] = useState('');
+  const [myName, setMyName] = useState('');
+  const [hostName, setHostName] = useState('PLAYER 1');
+  const [guestName, setGuestName] = useState('PLAYER 2');
   const [onlineRole, setOnlineRole] = useState('host');
-  const [onlineStatus, setOnlineStatus] = useState('Ready. Create or join a Room ID to connect via WebSocket.');
+  const [transportKind, setTransportKind] = useState('ws'); // 'ws' | 'http'
+  const [onlineStatus, setOnlineStatus] = useState('Ready. Share Room ID or Invite Link to connect.');
   const [shareUrl, setShareUrl] = useState('');
   const [leaderboard, setLeaderboard] = useState(() => loadLeaderboard());
 
-  // Mutable simulation ref so 60fps canvas loop runs smoothly without React re-render lag
   const simRef = useRef(null);
   const audioRef = useRef(null);
   const imgsRef = useRef({ ryu: null, ken: null });
 
-  // Initialize images, URL ?room= auto-join, and Web Audio synthesizer
   useEffect(() => {
+    clientIdRef.current = getClientId();
     const ryu = new Image();
     ryu.src = '/images/ryu.jpg';
     const ken = new Image();
@@ -129,7 +150,7 @@ export default function StreetFighterGame() {
 
     const params = new URLSearchParams(window.location.search);
     const urlRoom = params.get('room');
-    const initialRoom = urlRoom ? urlRoom.toUpperCase() : 'SF-' + Math.random().toString(36).slice(2, 6).toUpperCase();
+    const initialRoom = urlRoom ? urlRoom.trim().toUpperCase() : 'SF-' + Math.random().toString(36).slice(2, 6).toUpperCase();
     setRoomId(initialRoom);
     setShareUrl(`${window.location.origin}/?room=${initialRoom}`);
 
@@ -219,13 +240,15 @@ export default function StreetFighterGame() {
     };
 
     const s = {
-      stage: 1, gameMode: '1p', onlineRole: 'host', p1Key: 'ryu', p2Key: 'ken',
+      stage: 1, gameMode: '1p', onlineRole: 'host', roomId: initialRoom,
+      hostName: 'PLAYER 1', guestName: 'PLAYER 2',
+      p1Key: 'ryu', p2Key: 'ken',
       currentRound: 1, p1Wins: 0, p2Wins: 0, timer: 93, lastSecond: performance.now(),
       shake: 0, koWinner: '', isPlaying: false, roundOver: false, gameOver: false,
       koSettleFrames: 0, roundPauseFrames: 0, roundBannerText: '', roundBannerTimer: 0,
-      transitionProgress: 0, lightningAlpha: 0, boltX: 240, soundEnabled: true,
+      lightningAlpha: 0, boltX: 240, soundEnabled: true,
       p1MaxCombo: 0, p2MaxCombo: 0, p1KOs: 0, p2KOs: 0,
-      rafId: null,
+      syncTick: 0, rafId: null,
       keys: { left: false, right: false, block: false },
       p2Keys: { left: false, right: false, block: false },
       prevPad: { p1: {}, p2: {} },
@@ -245,85 +268,216 @@ export default function StreetFighterGame() {
     if (urlRoom) {
       setGameMode('online');
       s.gameMode = 'online';
-      connectSocketRoom(initialRoom);
+      connectRoom(initialRoom, '');
       setOnlineOpen(true);
     }
 
     return () => {
       audioRef.current?.stopBGM();
       if (s.rafId) cancelAnimationFrame(s.rafId);
+      if (httpPollRef.current) clearInterval(httpPollRef.current);
       socketRef.current?.disconnect();
     };
   }, []);
 
-  function emitOnline(payload) {
-    if (simRef.current?.gameMode === 'online' && socketRef.current?.connected) {
-      socketRef.current.emit('game-event', payload);
+  function getMyOnlineControls() {
+    const s = simRef.current;
+    if (!s || s.gameMode !== 'online') return { fighter: s?.p1, keys: s?.keys };
+    if (s.onlineRole === 'host') return { fighter: s.p1, keys: s.keys };
+    if (s.onlineRole === 'guest') return { fighter: s.p2, keys: s.p2Keys };
+    return { fighter: null, keys: null }; // spectators cannot control fighters
+  }
+
+  function applyRemoteEvent(msg) {
+    const s = simRef.current;
+    if (!s || !msg) return;
+    const senderSide = msg.player === 'p2' ? 'p2' : 'p1';
+    // Ignore echoed events from our own role
+    if (s.onlineRole === 'host' && senderSide === 'p1') return;
+    if (s.onlineRole === 'guest' && senderSide === 'p2') return;
+
+    if (msg.type === 'input') {
+      const targetKeys = senderSide === 'p2' ? s.p2Keys : s.keys;
+      const targetFighter = senderSide === 'p2' ? s.p2 : s.p1;
+      if (msg.hold) targetKeys[msg.hold] = Boolean(msg.val);
+      if (msg.action) triggerAction(targetFighter, msg.action, true);
+    } else if (msg.type === 'state-sync' && s.onlineRole !== 'host') {
+      if (msg.p1) {
+        s.p1.x = msg.p1.x; s.p1.y = msg.p1.y; s.p1.hp = msg.p1.hp; s.p1.superMeter = msg.p1.superMeter;
+      }
+      if (msg.p2) {
+        s.p2.x = msg.p2.x; s.p2.y = msg.p2.y; s.p2.hp = msg.p2.hp; s.p2.superMeter = msg.p2.superMeter;
+      }
+      if (typeof msg.timer === 'number') s.timer = msg.timer;
+    } else if (msg.type === 'start') {
+      setOnlineOpen(false);
+      setSelectOpen(false);
+      if (!s.isPlaying) startLoop(true);
+    } else if (msg.type === 'sync-pick') {
+      setP1Key(msg.p1Key);
+      setP2Key(msg.p2Key);
+      setStage(msg.stage);
+      s.p1Key = msg.p1Key;
+      s.p2Key = msg.p2Key;
+      s.stage = msg.stage;
+      resetGame();
     }
   }
 
-  function connectSocketRoom(targetRoom) {
-    const clean = targetRoom.trim().toUpperCase();
+  function emitOnline(payload) {
+    const s = simRef.current;
+    if (!s || s.gameMode !== 'online') return;
+    if (s.onlineRole !== 'host' && s.onlineRole !== 'guest') return;
+    const enriched = { ...payload, player: s.onlineRole === 'guest' ? 'p2' : 'p1' };
+    if (socketRef.current?.connected) {
+      socketRef.current.emit('game-event', enriched);
+    } else if (transportKind === 'http') {
+      fetch('/api/room', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ roomId: s.roomId, clientId: clientIdRef.current, action: 'event', event: enriched }),
+      }).catch(() => {});
+    }
+  }
+
+  function startHttpFallback(cleanRoom, cleanName) {
+    setTransportKind('http');
+    if (httpPollRef.current) clearInterval(httpPollRef.current);
+
+    const joinHttp = async () => {
+      try {
+        const res = await fetch('/api/room', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ roomId: cleanRoom, clientId: clientIdRef.current, playerName: cleanName, action: 'join' }),
+        });
+        const data = await res.json();
+        if (!data.ok) return;
+        setOnlineRole(data.role);
+        setHostName(data.hostName || 'PLAYER 1');
+        setGuestName(data.guestName || 'PLAYER 2');
+        if (simRef.current) {
+          simRef.current.onlineRole = data.role;
+          simRef.current.hostName = data.hostName || 'PLAYER 1';
+          simRef.current.guestName = data.guestName || 'PLAYER 2';
+        }
+        httpSeqRef.current = data.seq || 0;
+        const roleLabel = data.role === 'host' ? 'Player 1 (Left)' : data.role === 'guest' ? 'Player 2 (Right)' : 'Spectator';
+        setOnlineStatus(`HTTP Room ${cleanRoom}: You are ${roleLabel} (${data.playersCount}/2 connected).`);
+        drawScene();
+      } catch {
+        setOnlineStatus(`Room ${cleanRoom} offline — unable to reach /api/room.`);
+      }
+    };
+
+    joinHttp();
+    httpPollRef.current = setInterval(async () => {
+      if (simRef.current?.gameMode !== 'online') return;
+      try {
+        const res = await fetch(`/api/room?room=${encodeURIComponent(cleanRoom)}&since=${httpSeqRef.current}&clientId=${encodeURIComponent(clientIdRef.current)}`);
+        const data = await res.json();
+        if (data.hostName) {
+          setHostName(data.hostName);
+          if (simRef.current) simRef.current.hostName = data.hostName;
+        }
+        if (data.guestName) {
+          setGuestName(data.guestName);
+          if (simRef.current) simRef.current.guestName = data.guestName;
+        }
+        if (Array.isArray(data.events)) {
+          data.events.forEach((ev) => {
+            if (ev.seq > httpSeqRef.current) httpSeqRef.current = ev.seq;
+            applyRemoteEvent(ev);
+          });
+        }
+      } catch {}
+    }, 95);
+  }
+
+  function connectRoom(targetRoom, customName) {
+    const clean = (targetRoom || '').trim().toUpperCase().replace(/\s+/g, '-').slice(0, 24);
+    if (!clean) return;
+    const cleanName = (typeof customName === 'string' ? customName : myName).trim().slice(0, 18);
+
     setRoomId(clean);
+    if (simRef.current) simRef.current.roomId = clean;
     setShareUrl(`${window.location.origin}/?room=${clean}`);
+
+    if (httpPollRef.current) { clearInterval(httpPollRef.current); httpPollRef.current = null; }
     if (socketRef.current) socketRef.current.disconnect();
 
-    const sock = io({ path: '/socket.io', transports: ['websocket', 'polling'] });
+    setTransportKind('ws');
+    setOnlineStatus(`Connecting to Room ${clean}...`);
+
+    const sock = io({ path: '/socket.io', transports: ['websocket', 'polling'], reconnectionAttempts: 2, timeout: 2500 });
     socketRef.current = sock;
-    setOnlineStatus(`Connecting to WebSocket Room ${clean}...`);
 
     sock.on('connect', () => {
-      sock.emit('join-room', { roomId: clean });
+      setTransportKind('ws');
+      sock.emit('join-room', { roomId: clean, clientId: clientIdRef.current, playerName: cleanName });
     });
 
-    sock.on('room-joined', ({ role, playersCount }) => {
+    sock.on('room-joined', ({ role, playersCount, hostName: hN, guestName: gN }) => {
       setOnlineRole(role);
-      if (simRef.current) simRef.current.onlineRole = role;
-      setOnlineStatus(`Joined ${clean} as ${role === 'host' ? 'Player 1 (Host)' : 'Player 2 (Guest)'} (${playersCount}/2 players).`);
-    });
-
-    sock.on('room-status', ({ playersCount, ready }) => {
-      setOnlineStatus(ready
-        ? `Room ${clean}: 2/2 Players Connected! Click "▶ Continue to Room" to fight.`
-        : `Room ${clean}: ${playersCount}/2 connected. Waiting for opponent via Invite Link...`);
-    });
-
-    sock.on('game-event', (msg) => {
-      const s = simRef.current;
-      if (!s || !msg) return;
-      if (msg.type === 'input') {
-        const targetKeys = s.onlineRole === 'host' ? s.p2Keys : s.keys;
-        const targetFighter = s.onlineRole === 'host' ? s.p2 : s.p1;
-        if (msg.hold) targetKeys[msg.hold] = msg.val;
-        if (msg.action) triggerAction(targetFighter, msg.action, true);
-      } else if (msg.type === 'start') {
-        setOnlineOpen(false);
-        setSelectOpen(false);
-        if (!s.isPlaying) startLoop(true);
-      } else if (msg.type === 'sync-pick') {
-        setP1Key(msg.p1Key);
-        setP2Key(msg.p2Key);
-        setStage(msg.stage);
-        s.p1Key = msg.p1Key;
-        s.p2Key = msg.p2Key;
-        s.stage = msg.stage;
-        resetGame();
+      setHostName(hN || 'PLAYER 1');
+      setGuestName(gN || 'PLAYER 2');
+      if (simRef.current) {
+        simRef.current.onlineRole = role;
+        simRef.current.hostName = hN || 'PLAYER 1';
+        simRef.current.guestName = gN || 'PLAYER 2';
       }
+      const label = role === 'host' ? 'Player 1 (Left)' : role === 'guest' ? 'Player 2 (Right)' : 'Spectator';
+      setOnlineStatus(`Connected to ${clean} as ${label} (${playersCount}/2 players).`);
+      drawScene();
     });
+
+    sock.on('room-status', ({ playersCount, ready, hostName: hN, guestName: gN }) => {
+      setHostName(hN || 'PLAYER 1');
+      setGuestName(gN || 'PLAYER 2');
+      if (simRef.current) {
+        simRef.current.hostName = hN || 'PLAYER 1';
+        simRef.current.guestName = gN || 'PLAYER 2';
+      }
+      setOnlineStatus(ready
+        ? `Room ${clean}: ${hN} vs ${gN} (2/2 Ready)! Click "▶ Continue to Room".`
+        : `Room ${clean}: ${playersCount}/2 joined. Share Room ID "${clean}" or Invite Link.`);
+      drawScene();
+    });
+
+    sock.on('game-event', (msg) => applyRemoteEvent(msg));
 
     sock.on('connect_error', () => {
-      setOnlineStatus('WebSocket server unavailable (serverless environment). Use 2P Local or run `node server.js`.');
+      sock.disconnect();
+      startHttpFallback(clean, cleanName);
     });
+  }
+
+  function updateMyPlayerName(newName) {
+    setMyName(newName);
+    const clean = newName.trim().slice(0, 18);
+    if (!clean) return;
+    if (simRef.current?.gameMode !== 'online') {
+      setHostName(clean);
+      if (simRef.current) simRef.current.hostName = clean;
+      drawScene();
+      return;
+    }
+    if (socketRef.current?.connected) {
+      socketRef.current.emit('update-name', { playerName: clean });
+    } else if (transportKind === 'http') {
+      fetch('/api/room', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ roomId: simRef.current.roomId, clientId: clientIdRef.current, playerName: clean, action: 'name' }),
+      }).catch(() => {});
+    }
   }
 
   function recordMatch(winnerSide) {
     const s = simRef.current;
     if (!s) return;
     setLeaderboard((prev) => {
-      const next = {
-        fighters: { ...prev.fighters },
-        history: [...prev.history],
-      };
+      const next = { fighters: { ...prev.fighters }, history: [...prev.history] };
       const f1 = { ...next.fighters[s.p1.key] };
       const f2 = { ...next.fighters[s.p2.key] };
       f1.kos += s.p1KOs;
@@ -334,10 +488,12 @@ export default function StreetFighterGame() {
       else if (winnerSide === 'p2') { f2.wins++; f2.pts += 100 + s.p2KOs * 30 + s.p2MaxCombo * 10; f1.losses++; f1.pts += s.p1KOs * 30; }
       next.fighters[s.p1.key] = f1;
       next.fighters[s.p2.key] = f2;
-      const resLabel = winnerSide === 'p1' ? `${s.p1.name} won (${s.p1Wins}-${s.p2Wins})`
-        : winnerSide === 'p2' ? `${s.p2.name} won (${s.p2Wins}-${s.p1Wins})`
+      const p1Display = s.gameMode === 'online' && s.hostName !== 'PLAYER 1' ? s.hostName : s.p1.name;
+      const p2Display = s.gameMode === 'online' && s.guestName !== 'PLAYER 2' ? s.guestName : s.p2.name;
+      const resLabel = winnerSide === 'p1' ? `${p1Display} won (${s.p1Wins}-${s.p2Wins})`
+        : winnerSide === 'p2' ? `${p2Display} won (${s.p2Wins}-${s.p1Wins})`
         : `Draw (${s.p1Wins}-${s.p2Wins})`;
-      next.history = [{ match: `${s.p1.name} vs ${s.p2.name}`, result: resLabel, stage: STAGE_NAMES[s.stage].replace(/Stage \d+: /, '') }, ...next.history].slice(0, 10);
+      next.history = [{ match: `${p1Display} vs ${p2Display}`, result: resLabel, stage: STAGE_NAMES[s.stage].replace(/Stage \d+: /, '') }, ...next.history].slice(0, 10);
       try { localStorage.setItem('sf_leaderboard_v1', JSON.stringify(next)); } catch {}
       return next;
     });
@@ -367,18 +523,11 @@ export default function StreetFighterGame() {
   function resetGame() {
     const s = simRef.current;
     if (!s) return;
-    s.p1Wins = 0;
-    s.p2Wins = 0;
-    s.p1MaxCombo = 0;
-    s.p2MaxCombo = 0;
-    s.p1KOs = 0;
-    s.p2KOs = 0;
-    s.gameOver = false;
-    s.koSettleFrames = 0;
+    s.p1Wins = 0; s.p2Wins = 0; s.p1MaxCombo = 0; s.p2MaxCombo = 0; s.p1KOs = 0; s.p2KOs = 0;
+    s.gameOver = false; s.koSettleFrames = 0;
     setGameOverState(false);
     initRound(1);
-    s.roundBannerText = '';
-    s.roundBannerTimer = 0;
+    s.roundBannerText = ''; s.roundBannerTimer = 0;
     stopLoop();
   }
 
@@ -389,10 +538,7 @@ export default function StreetFighterGame() {
     s.keys = { left: false, right: false, block: false };
     s.p2Keys = { left: false, right: false, block: false };
     audioRef.current?.stopBGM();
-    if (s.rafId) {
-      cancelAnimationFrame(s.rafId);
-      s.rafId = null;
-    }
+    if (s.rafId) { cancelAnimationFrame(s.rafId); s.rafId = null; }
     setIsPlaying(false);
     drawScene();
   }
@@ -438,10 +584,11 @@ export default function StreetFighterGame() {
 
   function triggerAction(f, action, fromRemote = false) {
     const s = simRef.current;
-    if (!s || !s.isPlaying || s.roundOver || s.gameOver || f.state === 'hit' || f.state === 'ko') return;
+    if (!f || !s || !s.isPlaying || s.roundOver || s.gameOver || f.state === 'hit' || f.state === 'ko') return;
     if (s.gameMode === 'online' && !fromRemote) {
       const isMine = (s.onlineRole === 'host' && f === s.p1) || (s.onlineRole === 'guest' && f === s.p2);
-      if (isMine) emitOnline({ type: 'input', action });
+      if (!isMine) return;
+      emitOnline({ type: 'input', action });
     }
     if (action === 'jump' && f.y >= FLOOR_Y) {
       f.vy = f.jumpPower; f.state = 'jump'; spawnDust(f.x, f.dir); audioRef.current?.whoosh('dodge'); return;
@@ -462,7 +609,8 @@ export default function StreetFighterGame() {
       s.afterImages.push({ x: f.x, y: f.y, giMain: '#facc15', life: 16 });
       s.floatingTexts.push({ x: f.x, y: f.y - 115, text: '⚡ SUPER!', color: '#fde047', life: 36 });
       audioRef.current?.superMove();
-      if (f === s.p1) setSuperReady(false);
+      const myF = getMyOnlineControls().fighter;
+      if (f === myF) setSuperReady(false);
       const shots = f.key === 'chunli' ? 3 : 1;
       for (let i = 0; i < shots; i++) {
         s.projectiles.push({
@@ -529,13 +677,14 @@ export default function StreetFighterGame() {
   function applyImpact(attacker, defender, heavy, isSuper = false) {
     const s = simRef.current;
     if (s.roundOver || s.gameOver) return;
-    const blocking = defender.state === 'block' || (defender === s.p1 && s.keys.block);
+    const blocking = defender.state === 'block' || (defender === s.p1 && s.keys.block) || (defender === s.p2 && s.p2Keys.block);
     if (defender.state === 'dodge') return;
     if (blocking && !isSuper) {
       defender.hp = Math.max(1, defender.hp - defender.blockChip);
       defender.superMeter = Math.min(100, defender.superMeter + 10);
       attacker.superMeter = Math.min(100, attacker.superMeter + 8);
-      if (s.p1.superMeter >= 100) setSuperReady(true);
+      const myF = getMyOnlineControls().fighter;
+      if (myF && myF.superMeter >= 100) setSuperReady(true);
       defender.vx = attacker.dir * (heavy ? 4.2 : 2.6);
       spawnSparks(defender.x - defender.dir * 12, defender.y - 62, '#38bdf8', 10);
       s.shockwaves.push({ x: defender.x - defender.dir * 10, y: defender.y - 62, r: 6, maxR: 26, color: '#38bdf8', life: 10 });
@@ -555,7 +704,8 @@ export default function StreetFighterGame() {
     defender.hp = Math.max(0, defender.hp - dmg);
     attacker.superMeter = Math.min(100, attacker.superMeter + (isSuper ? 0 : 20));
     defender.superMeter = Math.min(100, defender.superMeter + 12);
-    if (s.p1.superMeter >= 100) setSuperReady(true);
+    const myF = getMyOnlineControls().fighter;
+    if (myF && myF.superMeter >= 100) setSuperReady(true);
     defender.flash = 6;
     defender.vx = attacker.dir * (isSuper ? 12 : (heavy ? 8.5 : 5.2));
     s.shake = isSuper ? 10 : (heavy ? 6 : 3);
@@ -654,6 +804,19 @@ export default function StreetFighterGame() {
     updateFighter(s.p1, s.p2, true);
     updateFighter(s.p2, s.p1, false);
 
+    // Host authoritative state sync in Online mode (~every 12 frames / 200ms)
+    if (s.gameMode === 'online' && s.onlineRole === 'host') {
+      s.syncTick = (s.syncTick + 1) % 12;
+      if (s.syncTick === 0) {
+        emitOnline({
+          type: 'state-sync',
+          timer: s.timer,
+          p1: { x: Math.round(s.p1.x), y: Math.round(s.p1.y), hp: s.p1.hp, superMeter: s.p1.superMeter },
+          p2: { x: Math.round(s.p2.x), y: Math.round(s.p2.y), hp: s.p2.hp, superMeter: s.p2.superMeter },
+        });
+      }
+    }
+
     if (s.roundOver && !s.gameOver && s.roundPauseFrames > 0) {
       s.roundPauseFrames--;
       if (s.roundPauseFrames === 0) initRound(s.currentRound + 1);
@@ -698,13 +861,25 @@ export default function StreetFighterGame() {
       [0, 1].forEach((idx) => {
         const pad = pads[idx];
         if (!pad) return;
-        const fighter = idx === 0 ? s.p1 : (s.gameMode !== '1p' ? s.p2 : null);
-        const ctrl = idx === 0 ? s.keys : s.p2Keys;
-        if (!fighter) return;
+        let fighter = null;
+        let ctrl = null;
+        if (s.gameMode === 'online') {
+          if (idx !== 0) return;
+          const mine = getMyOnlineControls();
+          fighter = mine.fighter;
+          ctrl = mine.keys;
+        } else {
+          fighter = idx === 0 ? s.p1 : (s.gameMode === '2p' ? s.p2 : null);
+          ctrl = idx === 0 ? s.keys : s.p2Keys;
+        }
+        if (!fighter || !ctrl) return;
         const ax = pad.axes[0] || 0;
-        ctrl.left = ax < -0.35 || !!pad.buttons[14]?.pressed;
-        ctrl.right = ax > 0.35 || !!pad.buttons[15]?.pressed;
-        ctrl.block = !!(pad.buttons[13]?.pressed || pad.buttons[4]?.pressed);
+        const nextL = ax < -0.35 || !!pad.buttons[14]?.pressed;
+        const nextR = ax > 0.35 || !!pad.buttons[15]?.pressed;
+        const nextB = !!(pad.buttons[13]?.pressed || pad.buttons[4]?.pressed);
+        if (nextL !== ctrl.left) { ctrl.left = nextL; emitOnline({ type: 'input', hold: 'left', val: nextL }); }
+        if (nextR !== ctrl.right) { ctrl.right = nextR; emitOnline({ type: 'input', hold: 'right', val: nextR }); }
+        if (nextB !== ctrl.block) { ctrl.block = nextB; emitOnline({ type: 'input', hold: 'block', val: nextB }); }
         const taps = { jump: pad.buttons[12]?.pressed || pad.buttons[1]?.pressed, punch: pad.buttons[2]?.pressed, kick: pad.buttons[0]?.pressed, special: pad.buttons[3]?.pressed, super: pad.buttons[5]?.pressed, dodge: pad.buttons[6]?.pressed };
         const cache = idx === 0 ? s.prevPad.p1 : s.prevPad.p2;
         Object.entries(taps).forEach(([act, pressed]) => {
@@ -831,7 +1006,6 @@ export default function StreetFighterGame() {
     ctx.save();
     if (s.shake > 0) ctx.translate((Math.random() - 0.5) * s.shake * 2, (Math.random() - 0.5) * s.shake * 2);
 
-    // Draw selected Stage (1..5)
     if (s.stage === 1) {
       const sky = ctx.createLinearGradient(0, 0, 0, FLOOR_Y);
       sky.addColorStop(0, '#31102f'); sky.addColorStop(0.55, '#b45309'); sky.addColorStop(1, '#fdba74');
@@ -904,7 +1078,7 @@ export default function StreetFighterGame() {
     for (const ft of s.floatingTexts) { ctx.save(); ctx.globalAlpha = Math.min(1, ft.life / 15); ctx.fillStyle = ft.color; ctx.font = 'bold 14px sans-serif'; ctx.textAlign = 'center'; ctx.fillText(ft.text, ft.x, ft.y); ctx.restore(); }
     ctx.restore();
 
-    // HUD: STREET FIGHTER GAME above timer + P1 & P2 Portraits + Life + Super + Rounds
+    // HUD: STREET FIGHTER GAME above timer + P1 & P2 Portraits + Player Names + Life + Super + Rounds
     ctx.fillStyle = 'rgba(15, 23, 42, 0.84)'; ctx.fillRect(W / 2 - 96, 6, 192, 54);
     ctx.strokeStyle = '#facc15'; ctx.lineWidth = 1.5; ctx.strokeRect(W / 2 - 96, 6, 192, 54);
     ctx.fillStyle = '#fde047'; ctx.font = 'bold 11px sans-serif'; ctx.textAlign = 'center'; ctx.fillText('STREET FIGHTER GAME', W / 2, 20);
@@ -920,11 +1094,18 @@ export default function StreetFighterGame() {
       ctx.fillStyle = f.hairColor; ctx.fillRect(x + 10, y + 7, 20, 10);
     };
 
+    const p1Label = s.gameMode === 'online' && s.hostName && s.hostName !== 'PLAYER 1'
+      ? `${s.hostName.toUpperCase()} (${s.p1.name})`
+      : s.p1.name;
+    const p2Label = s.gameMode === 'online' && s.guestName && s.guestName !== 'PLAYER 2'
+      ? `${s.guestName.toUpperCase()} (${s.p2.name})`
+      : s.p2.name;
+
     // Left HUD
     ctx.fillStyle = 'rgba(15, 23, 42, 0.78)'; ctx.fillRect(12, 6, 224, 54);
     ctx.strokeStyle = '#38bdf8'; ctx.strokeRect(12, 6, 224, 54);
     drawPortrait(s.p1, 16, 12);
-    ctx.fillStyle = '#ffffff'; ctx.font = 'bold 12px sans-serif'; ctx.textAlign = 'left'; ctx.fillText(s.p1.name, 62, 21);
+    ctx.fillStyle = '#ffffff'; ctx.font = 'bold 11px sans-serif'; ctx.textAlign = 'left'; ctx.fillText(p1Label.slice(0, 19), 62, 21);
     for (let r = 0; r < 2; r++) { ctx.fillStyle = r < s.p1Wins ? '#facc15' : '#334155'; ctx.beginPath(); ctx.arc(204 + r * 14, 17, 4.5, 0, Math.PI * 2); ctx.fill(); }
     ctx.fillStyle = '#0f172a'; ctx.fillRect(62, 26, 164, 12);
     const r1 = Math.max(0, s.p1.hp / s.p1.maxHp);
@@ -938,7 +1119,7 @@ export default function StreetFighterGame() {
     ctx.strokeStyle = s.p2.giMain; ctx.strokeRect(W - 236, 6, 224, 54);
     drawPortrait(s.p2, W - 56, 12);
     for (let r = 0; r < 2; r++) { ctx.fillStyle = r < s.p2Wins ? '#facc15' : '#334155'; ctx.beginPath(); ctx.arc(W - 220 + r * 14, 17, 4.5, 0, Math.PI * 2); ctx.fill(); }
-    ctx.fillStyle = '#ffffff'; ctx.font = 'bold 12px sans-serif'; ctx.textAlign = 'right'; ctx.fillText(s.p2.name, W - 62, 21);
+    ctx.fillStyle = '#ffffff'; ctx.font = 'bold 11px sans-serif'; ctx.textAlign = 'right'; ctx.fillText(p2Label.slice(0, 19), W - 62, 21);
     ctx.fillStyle = '#0f172a'; ctx.fillRect(W - 226, 26, 164, 12);
     const r2 = Math.max(0, s.p2.hp / s.p2.maxHp);
     ctx.fillStyle = r2 > 0.35 ? '#eab308' : '#ef4444'; ctx.fillRect(W - 224, 28, 160 * r2, 8);
@@ -967,7 +1148,6 @@ export default function StreetFighterGame() {
     }
   }
 
-  // Keyboard listener
   useEffect(() => {
     const onKeyDown = (e) => {
       const s = simRef.current;
@@ -1002,11 +1182,11 @@ export default function StreetFighterGame() {
         if (k === 'l') triggerAction(s.p2, 'special');
         if (k === 'u') triggerAction(s.p2, 'super');
       } else {
-        const myF = (s.gameMode === 'online' && s.onlineRole === 'guest') ? s.p2 : s.p1;
-        const myK = (s.gameMode === 'online' && s.onlineRole === 'guest') ? s.p2Keys : s.keys;
-        if (k === 'a' || k === 'arrowleft') { myK.left = true; emitOnline({ type: 'input', hold: 'left', val: true }); }
-        if (k === 'd' || k === 'arrowright') { myK.right = true; emitOnline({ type: 'input', hold: 'right', val: true }); }
-        if (k === 's' || k === 'arrowdown') { myK.block = true; emitOnline({ type: 'input', hold: 'block', val: true }); }
+        const { fighter: myF, keys: myK } = getMyOnlineControls();
+        if (!myF || !myK) return;
+        if (k === 'a' || k === 'arrowleft') { if (!myK.left) { myK.left = true; emitOnline({ type: 'input', hold: 'left', val: true }); } }
+        if (k === 'd' || k === 'arrowright') { if (!myK.right) { myK.right = true; emitOnline({ type: 'input', hold: 'right', val: true }); } }
+        if (k === 's' || k === 'arrowdown') { if (!myK.block) { myK.block = true; emitOnline({ type: 'input', hold: 'block', val: true }); } }
         if (k === 'q') triggerAction(myF, 'dodge');
         if (k === 'w' || k === 'arrowup') triggerAction(myF, 'jump');
         if (k === 'j') triggerAction(myF, 'punch');
@@ -1027,7 +1207,8 @@ export default function StreetFighterGame() {
         if (k === 'arrowright') s.p2Keys.right = false;
         if (k === 'arrowdown') s.p2Keys.block = false;
       } else {
-        const myK = (s.gameMode === 'online' && s.onlineRole === 'guest') ? s.p2Keys : s.keys;
+        const { keys: myK } = getMyOnlineControls();
+        if (!myK) return;
         if (k === 'a' || k === 'arrowleft') { myK.left = false; emitOnline({ type: 'input', hold: 'left', val: false }); }
         if (k === 'd' || k === 'arrowright') { myK.right = false; emitOnline({ type: 'input', hold: 'right', val: false }); }
         if (k === 's' || k === 'arrowdown') { myK.block = false; emitOnline({ type: 'input', hold: 'block', val: false }); }
@@ -1055,29 +1236,35 @@ export default function StreetFighterGame() {
       resetGame();
     }
     if (mode === 'online') {
-      connectSocketRoom(roomId);
+      connectRoom(roomId, myName);
       setOnlineOpen(true);
+    } else {
+      if (httpPollRef.current) { clearInterval(httpPollRef.current); httpPollRef.current = null; }
+      socketRef.current?.disconnect();
     }
   };
 
   const sortedLeader = Object.values(leaderboard.fighters).sort((a, b) => b.pts - a.pts || b.wins - a.wins);
+  const activeRoleBadge = gameMode === 'online'
+    ? (onlineRole === 'host' ? `YOU: P1 (${hostName})` : onlineRole === 'guest' ? `YOU: P2 (${guestName})` : 'SPECTATOR')
+    : null;
 
   return (
-    <div className="w-full max-w-[740px] space-y-2 select-none">
+    <div className="w-full max-w-[1200px] mx-auto space-y-2 select-none">
       {/* Stage Bar & Controls */}
-      <div className="flex flex-wrap items-center justify-between gap-1.5 pb-1.5 border-b border-slate-800 text-xs">
-        <div className="flex flex-wrap items-center gap-1">
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-1.5 border-b border-slate-800 text-xs sm:text-sm">
+        <div className="flex items-center gap-1 overflow-x-auto max-w-full pb-0.5">
           {[1, 2, 3, 4, 5].map((n) => (
             <button
               key={n}
               onClick={() => handleStageSwitch(n)}
-              className={`px-2 py-1 rounded font-bold cursor-pointer ${stage === n ? 'bg-amber-500 text-slate-950' : 'bg-slate-900 border border-slate-700 text-slate-200 hover:border-slate-500'}`}
+              className={`shrink-0 px-2.5 py-1 rounded font-bold cursor-pointer ${stage === n ? 'bg-amber-500 text-slate-950' : 'bg-slate-900 border border-slate-700 text-slate-200 hover:border-slate-500'}`}
             >
               {n}. {STAGE_NAMES[n].replace(/Stage \d+: /, '')}
             </button>
           ))}
         </div>
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-1.5">
           <button
             onClick={() => {
               const next = !soundEnabled;
@@ -1086,7 +1273,7 @@ export default function StreetFighterGame() {
               if (!next) audioRef.current?.stopBGM();
               else if (simRef.current?.isPlaying) audioRef.current?.startBGM();
             }}
-            className="px-2 py-1 rounded bg-slate-900 border border-slate-700 font-semibold cursor-pointer"
+            className="px-2.5 py-1 rounded bg-slate-900 border border-slate-700 font-semibold cursor-pointer"
           >
             {soundEnabled ? '🔊 Sound' : '🔇 Muted'}
           </button>
@@ -1096,24 +1283,24 @@ export default function StreetFighterGame() {
               else if (isPlaying) stopLoop();
               else startLoop();
             }}
-            className={`px-3 py-1 rounded font-bold text-white cursor-pointer ${isPlaying ? 'bg-rose-600' : 'bg-emerald-600'}`}
+            className={`px-3.5 py-1 rounded font-bold text-white cursor-pointer ${isPlaying ? 'bg-rose-600' : 'bg-emerald-600'}`}
           >
             {isPlaying ? '⏸ Pause' : gameOverState ? '▶ Play Again' : '▶ Play'}
           </button>
-          <button onClick={resetGame} className="px-2 py-1 rounded bg-slate-900 border border-slate-700 font-semibold cursor-pointer">
+          <button onClick={resetGame} className="px-2.5 py-1 rounded bg-slate-900 border border-slate-700 font-semibold cursor-pointer">
             Reset
           </button>
         </div>
       </div>
 
-      {/* Mode Switcher, Dropdown Trigger & Leaderboard */}
-      <div className="flex flex-wrap items-center justify-between gap-1.5 text-xs">
-        <div className="flex flex-wrap items-center gap-1">
+      {/* Mode Switcher, Room Badge, Dropdown & Leaderboard */}
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm">
+        <div className="flex flex-wrap items-center gap-1.5">
           {[['1p', '1P vs CPU'], ['2p', '2P Local'], ['online', '🌐 Online Link']].map(([m, label]) => (
             <button
               key={m}
               onClick={() => handleModeSwitch(m)}
-              className={`px-2 py-1 rounded font-bold cursor-pointer ${gameMode === m ? 'bg-sky-600 text-white' : 'bg-slate-900 border border-slate-700 text-slate-300'}`}
+              className={`px-2.5 py-1 rounded font-bold cursor-pointer ${gameMode === m ? 'bg-sky-600 text-white' : 'bg-slate-900 border border-slate-700 text-slate-300'}`}
             >
               {label}
             </button>
@@ -1131,15 +1318,25 @@ export default function StreetFighterGame() {
             🏆 Leaderboard
           </button>
         </div>
-        <button
-          onClick={() => { stopLoop(); setSelectOpen(true); }}
-          className="font-bold text-amber-300 hover:underline cursor-pointer"
-        >
-          {FIGHTERS[p1Key].name} vs {FIGHTERS[p2Key].name}
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {gameMode === 'online' && (
+            <button
+              onClick={() => setOnlineOpen(true)}
+              className="px-2 py-0.5 rounded bg-emerald-950 border border-emerald-500 text-emerald-300 font-mono text-xs font-bold cursor-pointer"
+            >
+              Room: {roomId} • {activeRoleBadge}
+            </button>
+          )}
+          <button
+            onClick={() => { stopLoop(); setSelectOpen(true); }}
+            className="font-bold text-amber-300 hover:underline cursor-pointer"
+          >
+            {gameMode === 'online' ? `${hostName} (${FIGHTERS[p1Key].name}) vs ${guestName} (${FIGHTERS[p2Key].name})` : `${FIGHTERS[p1Key].name} vs ${FIGHTERS[p2Key].name}`}
+          </button>
+        </div>
       </div>
 
-      {/* Arena Canvas + Hidden Dropdown/Modals */}
+      {/* Arena Canvas + Responsive Overlays */}
       <div className="relative w-full overflow-hidden rounded-xl border border-slate-700 shadow-2xl bg-slate-950">
         <canvas
           ref={canvasRef}
@@ -1153,15 +1350,15 @@ export default function StreetFighterGame() {
             if (cy <= 62 && cx >= W - 238) { stopLoop(); setPickTarget('p2'); setSelectOpen(true); return; }
             if (!isPlaying && !selectOpen) startLoop();
           }}
-          className="block w-full h-auto cursor-pointer"
+          className="block w-full h-auto aspect-[680/285] cursor-pointer"
         />
 
         {/* Hidden Character Select Dropdown */}
         {selectOpen && (
-          <div className="absolute top-2 left-2 right-2 bg-slate-950/95 border border-amber-400/70 rounded-lg p-2.5 z-20 space-y-2 shadow-xl">
+          <div className="absolute inset-x-2 top-2 max-h-[92%] overflow-y-auto bg-slate-950/95 border border-amber-400/70 rounded-lg p-2.5 z-20 space-y-2 shadow-xl">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-1.5 text-xs">
               <span className="font-extrabold text-amber-300">SELECT FIGHTERS &amp; SPECIALTIES</span>
-              <div className="flex items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
                 <label className="text-sky-300 font-bold">
                   P1:{' '}
                   <select
@@ -1197,7 +1394,7 @@ export default function StreetFighterGame() {
                 <button onClick={() => setSelectOpen(false)} className="px-2 py-0.5 rounded bg-slate-800 border border-slate-600 cursor-pointer">✕</button>
               </div>
             </div>
-            <div className="grid grid-cols-5 gap-1.5">
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5">
               {Object.values(FIGHTERS).map((f) => (
                 <button
                   key={f.key}
@@ -1231,7 +1428,7 @@ export default function StreetFighterGame() {
 
         {/* Leaderboard Modal */}
         {leaderOpen && (
-          <div className="absolute inset-0 bg-slate-950/95 p-3 z-30 flex flex-col justify-between text-xs">
+          <div className="absolute inset-0 overflow-y-auto bg-slate-950/95 p-3 z-30 flex flex-col justify-between text-xs">
             <div className="flex items-center justify-between border-b border-slate-800 pb-1.5">
               <span className="font-extrabold text-amber-300">🏆 FIGHTER LEADERBOARD</span>
               <div className="flex gap-1.5">
@@ -1247,8 +1444,8 @@ export default function StreetFighterGame() {
                 <button onClick={() => setLeaderOpen(false)} className="px-2 py-0.5 rounded bg-slate-800 border border-slate-600 cursor-pointer">✕ Close</button>
               </div>
             </div>
-            <div className="grid grid-cols-5 gap-2 overflow-hidden flex-1 py-2">
-              <div className="col-span-3 overflow-auto">
+            <div className="grid grid-cols-1 sm:grid-cols-5 gap-2 overflow-auto flex-1 py-2">
+              <div className="sm:col-span-3 overflow-auto">
                 <table className="w-full text-left text-[11px]">
                   <thead>
                     <tr className="text-slate-400 border-b border-slate-800">
@@ -1269,7 +1466,7 @@ export default function StreetFighterGame() {
                   </tbody>
                 </table>
               </div>
-              <div className="col-span-2 border-l border-slate-800 pl-2 overflow-auto space-y-1">
+              <div className="sm:col-span-2 sm:border-l border-slate-800 sm:pl-2 overflow-auto space-y-1">
                 <div className="font-bold text-sky-300">Recent Matches</div>
                 {leaderboard.history.length ? leaderboard.history.map((h, i) => (
                   <div key={i} className="p-1 rounded bg-slate-900 border border-slate-800 text-[10.5px]">
@@ -1282,47 +1479,95 @@ export default function StreetFighterGame() {
           </div>
         )}
 
-        {/* Online WebSocket Room Modal */}
+        {/* Online Multiplayer Room Modal */}
         {onlineOpen && (
-          <div className="absolute inset-0 bg-slate-950/95 p-3 z-30 flex flex-col justify-between text-xs">
-            <div className="flex items-center justify-between border-b border-slate-800 pb-1.5">
-              <span className="font-extrabold text-sky-300">🌐 WEBSOCKET ONLINE ROOMS</span>
+          <div className="absolute inset-0 overflow-y-auto bg-slate-950/95 p-3 z-30 flex flex-col justify-between gap-2 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-1.5">
+              <span className="font-extrabold text-sky-300">🌐 ONLINE MULTIPLAYER ({transportKind.toUpperCase()})</span>
               <button onClick={() => setOnlineOpen(false)} className="px-2 py-0.5 rounded bg-slate-800 border border-slate-600 cursor-pointer">✕ Close</button>
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 my-auto">
-              <div className="p-2.5 rounded border border-slate-700 bg-slate-900 space-y-1.5">
-                <div className="font-bold text-emerald-400">Share Invite Link ({onlineRole.toUpperCase()})</div>
+
+            {/* Player Name + Active Room ID */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <div className="p-2 rounded border border-slate-700 bg-slate-900 space-y-1.5">
+                <div className="font-bold text-sky-300">Your Player Name (Shown in HUD)</div>
+                <div className="flex gap-1">
+                  <input
+                    value={myName}
+                    onChange={(e) => updateMyPlayerName(e.target.value)}
+                    placeholder="Enter your name (e.g. Omkesh)"
+                    maxLength={18}
+                    className="flex-1 px-2 py-1 rounded bg-slate-950 border border-slate-700 text-xs text-white"
+                  />
+                  <span className="px-2 py-1 rounded bg-slate-800 font-bold text-amber-300">
+                    {onlineRole === 'host' ? 'P1' : onlineRole === 'guest' ? 'P2' : 'VIEW'}
+                  </span>
+                </div>
+                <div className="text-[11px] text-slate-300">
+                  Match: <span className="text-sky-300 font-bold">{hostName}</span> vs <span className="text-rose-300 font-bold">{guestName}</span>
+                </div>
+              </div>
+
+              <div className="p-2 rounded border border-slate-700 bg-slate-900 space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="font-bold text-emerald-400">Room ID: <span className="font-mono text-amber-300">{roomId}</span></span>
+                  <div className="flex gap-1">
+                    <button
+                      onClick={() => { navigator.clipboard?.writeText(roomId).catch(() => {}); setOnlineStatus(`Copied Room ID: ${roomId}`); }}
+                      className="px-2 py-0.5 rounded bg-amber-600 font-bold cursor-pointer"
+                    >
+                      Copy ID
+                    </button>
+                    <button
+                      onClick={() => {
+                        const fresh = 'SF-' + Math.random().toString(36).slice(2, 6).toUpperCase();
+                        connectRoom(fresh, myName);
+                      }}
+                      className="px-2 py-0.5 rounded bg-slate-800 border border-slate-600 font-bold cursor-pointer"
+                    >
+                      New Room
+                    </button>
+                  </div>
+                </div>
                 <div className="flex gap-1">
                   <input readOnly value={shareUrl} className="flex-1 px-2 py-1 rounded bg-slate-950 border border-slate-700 text-[11px] font-mono text-amber-300" />
                   <button
-                    onClick={() => { navigator.clipboard?.writeText(shareUrl).catch(() => {}); setOnlineStatus(`Copied invite link for Room ${roomId}!`); }}
+                    onClick={() => { navigator.clipboard?.writeText(shareUrl).catch(() => {}); setOnlineStatus(`Copied Invite Link for ${roomId}!`); }}
                     className="px-2.5 py-1 rounded bg-sky-600 font-bold cursor-pointer"
                   >
-                    Copy
-                  </button>
-                </div>
-              </div>
-              <div className="p-2.5 rounded border border-slate-700 bg-slate-900 space-y-1.5">
-                <div className="font-bold text-amber-400">Join Channel Room</div>
-                <div className="flex gap-1">
-                  <input
-                    value={joinInput}
-                    onChange={(e) => setJoinInput(e.target.value)}
-                    placeholder="Enter Room ID (e.g. SF-1234)"
-                    className="flex-1 px-2 py-1 rounded bg-slate-950 border border-slate-700 text-[11px] font-mono"
-                  />
-                  <button
-                    onClick={() => { if (joinInput.trim()) connectSocketRoom(joinInput); }}
-                    className="px-2.5 py-1 rounded bg-amber-600 font-bold cursor-pointer"
-                  >
-                    Join Room
+                    Copy Link
                   </button>
                 </div>
               </div>
             </div>
-            <div className="flex items-center justify-between border-t border-slate-800 pt-2">
+
+            {/* Join Room by ID */}
+            <div className="p-2 rounded border border-slate-700 bg-slate-900 flex flex-wrap items-center gap-1.5">
+              <span className="font-bold text-amber-400">Join Room ID:</span>
+              <input
+                value={joinInput}
+                onChange={(e) => setJoinInput(e.target.value)}
+                placeholder="Paste Room ID (e.g. SF-1024) or Link"
+                className="flex-1 min-w-[160px] px-2 py-1 rounded bg-slate-950 border border-slate-700 text-xs font-mono"
+              />
+              <button
+                onClick={() => {
+                  const raw = joinInput.trim();
+                  if (!raw) return;
+                  const extracted = raw.includes('room=') ? raw.split('room=')[1].split('&')[0] : raw;
+                  setGameMode('online');
+                  if (simRef.current) simRef.current.gameMode = 'online';
+                  connectRoom(extracted, myName);
+                }}
+                className="px-3 py-1 rounded bg-amber-600 hover:bg-amber-500 font-bold cursor-pointer"
+              >
+                Join Room
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800 pt-1.5">
               <span className="text-slate-300 text-[11px]">{onlineStatus}</span>
-              <button onClick={() => { setOnlineOpen(false); startLoop(); }} className="px-3 py-1 rounded bg-emerald-600 font-bold text-white cursor-pointer">
+              <button onClick={() => { setOnlineOpen(false); startLoop(); }} className="px-3.5 py-1 rounded bg-emerald-600 font-bold text-white cursor-pointer">
                 ▶ Continue to Room
               </button>
             </div>
@@ -1330,52 +1575,58 @@ export default function StreetFighterGame() {
         )}
       </div>
 
-      {/* Touch & Mouse Arcade Controls */}
-      <div className="flex flex-wrap items-center justify-between gap-1.5 text-xs">
-        <div className="flex flex-wrap items-center gap-1">
+      {/* Touch & Mouse Arcade Controls (Mobile-friendly sizing) */}
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm">
+        <div className="flex flex-wrap items-center gap-1.5">
           {[['left', '◀ Back'], ['right', 'Forward ▶'], ['block', '🛡 Block']].map(([hold, label]) => (
             <button
               key={hold}
               onPointerDown={() => {
                 const s = simRef.current;
                 if (!s?.isPlaying) return;
-                const myK = (s.gameMode === 'online' && s.onlineRole === 'guest') ? s.p2Keys : s.keys;
+                const { keys: myK } = getMyOnlineControls();
+                if (!myK) return;
                 myK[hold] = true;
                 emitOnline({ type: 'input', hold, val: true });
               }}
               onPointerUp={() => {
                 const s = simRef.current;
                 if (!s) return;
-                const myK = (s.gameMode === 'online' && s.onlineRole === 'guest') ? s.p2Keys : s.keys;
+                const { keys: myK } = getMyOnlineControls();
+                if (!myK) return;
                 myK[hold] = false;
                 emitOnline({ type: 'input', hold, val: false });
               }}
               onPointerLeave={() => {
                 const s = simRef.current;
                 if (!s) return;
-                s.keys[hold] = false;
-                s.p2Keys[hold] = false;
+                const { keys: myK } = getMyOnlineControls();
+                if (!myK) return;
+                myK[hold] = false;
+                emitOnline({ type: 'input', hold, val: false });
               }}
-              className="px-2.5 py-1.5 rounded bg-slate-900 border border-slate-700 font-semibold active:scale-95 cursor-pointer"
+              className="min-h-[42px] sm:min-h-[36px] px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 font-semibold active:scale-95 cursor-pointer"
             >
               {label}
             </button>
           ))}
-          <button onPointerDown={() => triggerAction((simRef.current?.gameMode === 'online' && simRef.current?.onlineRole === 'guest') ? simRef.current.p2 : simRef.current?.p1, 'dodge')} className="px-2.5 py-1.5 rounded bg-slate-900 border border-slate-700 font-semibold active:scale-95 cursor-pointer">↩ Dodge</button>
-          <button onPointerDown={() => triggerAction((simRef.current?.gameMode === 'online' && simRef.current?.onlineRole === 'guest') ? simRef.current.p2 : simRef.current?.p1, 'jump')} className="px-2.5 py-1.5 rounded bg-slate-900 border border-slate-700 font-semibold active:scale-95 cursor-pointer">▲ Jump</button>
+          <button onPointerDown={() => triggerAction(getMyOnlineControls().fighter, 'dodge')} className="min-h-[42px] sm:min-h-[36px] px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 font-semibold active:scale-95 cursor-pointer">↩ Dodge</button>
+          <button onPointerDown={() => triggerAction(getMyOnlineControls().fighter, 'jump')} className="min-h-[42px] sm:min-h-[36px] px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 font-semibold active:scale-95 cursor-pointer">▲ Jump</button>
         </div>
-        <div className="flex flex-wrap items-center gap-1">
-          <button onPointerDown={() => triggerAction((simRef.current?.gameMode === 'online' && simRef.current?.onlineRole === 'guest') ? simRef.current.p2 : simRef.current?.p1, 'punch')} className="px-2.5 py-1.5 rounded bg-sky-600 text-white font-semibold active:scale-95 cursor-pointer">👊 Punch</button>
-          <button onPointerDown={() => triggerAction((simRef.current?.gameMode === 'online' && simRef.current?.onlineRole === 'guest') ? simRef.current.p2 : simRef.current?.p1, 'kick')} className="px-2.5 py-1.5 rounded bg-amber-600 text-white font-semibold active:scale-95 cursor-pointer">🦵 Kick</button>
-          <button onPointerDown={() => triggerAction((simRef.current?.gameMode === 'online' && simRef.current?.onlineRole === 'guest') ? simRef.current.p2 : simRef.current?.p1, 'special')} className="px-2.5 py-1.5 rounded bg-indigo-600 text-white font-semibold active:scale-95 cursor-pointer">🔥 Special</button>
-          <button onPointerDown={() => triggerAction((simRef.current?.gameMode === 'online' && simRef.current?.onlineRole === 'guest') ? simRef.current.p2 : simRef.current?.p1, 'super')} className={`px-2.5 py-1.5 rounded font-bold active:scale-95 cursor-pointer ${superReady ? 'bg-gradient-to-r from-purple-600 to-amber-500 text-white ring-2 ring-yellow-300' : 'bg-purple-800/50 text-white/60'}`}>⚡ Super</button>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button onPointerDown={() => triggerAction(getMyOnlineControls().fighter, 'punch')} className="min-h-[42px] sm:min-h-[36px] px-3 py-1.5 rounded-lg bg-sky-600 text-white font-bold active:scale-95 cursor-pointer">👊 Punch</button>
+          <button onPointerDown={() => triggerAction(getMyOnlineControls().fighter, 'kick')} className="min-h-[42px] sm:min-h-[36px] px-3 py-1.5 rounded-lg bg-amber-600 text-white font-bold active:scale-95 cursor-pointer">🦵 Kick</button>
+          <button onPointerDown={() => triggerAction(getMyOnlineControls().fighter, 'special')} className="min-h-[42px] sm:min-h-[36px] px-3 py-1.5 rounded-lg bg-indigo-600 text-white font-bold active:scale-95 cursor-pointer">🔥 Special</button>
+          <button onPointerDown={() => triggerAction(getMyOnlineControls().fighter, 'super')} className={`min-h-[42px] sm:min-h-[36px] px-3 py-1.5 rounded-lg font-bold active:scale-95 cursor-pointer ${superReady ? 'bg-gradient-to-r from-purple-600 to-amber-500 text-white ring-2 ring-yellow-300' : 'bg-purple-800/50 text-white/60'}`}>⚡ Super</button>
         </div>
       </div>
 
-      <div className="text-[11px] text-slate-400">
+      <div className="text-[11px] sm:text-xs text-slate-400">
         {gameMode === '2p'
           ? '2P Local: P1 [A/D Move, W Jump, S Block, Q Dodge, F/G/H/T Attacks] • P2 [◀/▶ Move, ▲ Jump, ▼ Block, . Dodge, J/K/L/U Attacks] • Dual Gamepads ready'
-          : 'Controls: Space Play/Pause • A/D Move • W Jump • S Block • Q Dodge • J Punch • K Kick • L Special • U Super (100%) • Gamepad ready'}
+          : gameMode === 'online'
+            ? `Online (${onlineRole === 'host' ? 'You control P1 Left' : onlineRole === 'guest' ? 'You control P2 Right' : 'Spectator'}): A/D or ◀/▶ Move • W Jump • S Block • Q Dodge • J/K/L/U Attacks`
+            : 'Controls: Space Play/Pause • A/D Move • W Jump • S Block • Q Dodge • J Punch • K Kick • L Special • U Super (100%) • Gamepad ready'}
       </div>
     </div>
   );
