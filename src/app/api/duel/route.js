@@ -7,8 +7,11 @@ export const dynamic = "force-dynamic";
 
 export async function GET(request) {
   if (request.headers.get("upgrade")?.toLowerCase() !== "websocket")
-    return new Response("WebSocket required", {status: 426});
-  if (request.headers.get("origin") !== "https://" + request.headers.get("host"))
-    return new Response("Wrong origin", {status: 403});
+    return new Response("WebSocket required", { status: 426 });
+  if (
+    request.headers.get("origin") !==
+    "https://" + request.headers.get("host")
+  )
+    return new Response("Wrong origin", { status: 403 });
   return upgradeWebSocket(attach, { maxPayload: 2048 });
 }
