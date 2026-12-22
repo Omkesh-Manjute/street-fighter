@@ -1,10 +1,10 @@
-<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1,user-scalable=no"><title>Astra Arena III</title><style>
+<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1,user-scalable=no"><title>Astra Arena IV</title><style>
 @font-face{font-family:B;src:url(data:font/woff2;base64,BTYPE)}
 @font-face{font-family:S;src:url(data:font/woff2;base64,STYPE)}
 *{box-sizing:border-box;touch-action:none;user-select:none}
 body{height:100vh;margin:0;overflow:hidden;background:#130c1e url(data:image/webp;base64,SCENE) center top/100% 82% no-repeat;color:#fff5de;font:15px S}
 canvas,main,section{position:fixed;inset:0}main,section{background:linear-gradient(#10081bea,transparent 30%,transparent 66%,#060511e8);text-align:center;pointer-events:none}
-main{display:none}.menu main{display:block}.menu section,[hidden]{display:none}
+main{display:none}.menu main{display:block}.menu section,[hidden]{display:none!important}
 button{cursor:pointer;pointer-events:auto;color:inherit;background:#15152bc9;border:1px solid #fff5;font:inherit;border-radius:10px;outline:none}
 button:active,.ready{background:#b95d17}
 h1{font:clamp(52px,min(11vw,16vh),160px)/.94 B;margin:4vh 0 1vh;filter:drop-shadow(0 5px 0 #481c23);letter-spacing:-.02em}
@@ -59,6 +59,69 @@ sup{font-size:.5em;color:#ffe3aa}
 #back,#pause,#role{position:absolute;top:15%;padding:4px 9px;font-size:clamp(10px,1.8vh,14px)}
 #back{left:4vw}#role,#pause{right:4vw;border-radius:6px}#msg{top:17%;font-size:6vh}
 @media(max-aspect-ratio:1/1){#back,#pause,#role{top:14%}#msg{top:22%}}
-</style><body class=menu><div id=loader>ASTRA ARENA III<div id=progress>LOADING FIGHTERS</div></div><main><h1>ASTRA <em>ARENA</em> <sup>III</sup></h1><small><button id=swap>VEER ›</button> <button id=p2>NIRA ›</button> <button id=arena>MOONFALL TEMPLE ›</button></small><footer><button id=play>FIGHT CPU &nbsp; ›</button><button id=friend>PLAY FRIEND</button><br><span>A / D &nbsp; Move　 J &nbsp; Punch　 K &nbsp; Kick　 L &nbsp; Guard　 I &nbsp; Astra　 P &nbsp; Pause<br>First to two wins　·　Press I to finish at 25 HP or less</span></footer></main>
-<section><div id=cinema></div><div id=special></div><header><aside><span id=leftName>VEER</span> <em id=w0></em><div><i id=h0></i></div><div><i id=e0></i></div></aside><strong><span id=time></span><small id=round></small></strong><aside><em id=w1></em> <span id=rightName>NIRA</span><div><i id=h1></i></div><div><i id=e1></i></div></aside></header><button id=back>Menu</button> <label id=role hidden></label> <button id=pause>Ⅱ</button><div id=msg hidden></div>
-<nav><div><button data-k=a>◀</button><button data-k=d>▶</button></div><div><button data-k=l>L<small>Guard</small></button><button data-k=k>K<small>Kick</small></button><button data-k=j>J<small>Punch</small></button><button data-k=i id=nova>I<small>Astra</small></button></div></nav></section><dialog id=lobby><h2>FRIEND DUEL</h2><p>Host plays left · Guest plays right</p><button id=host>Create room</button><div id=code></div><input id=room maxlength=8 placeholder="Room code" autocomplete=off><button id=join>Join</button><p id=status>Share your code privately. Both players need this game and internet.</p><button id=close>Back</button></dialog><template id=scenery>@@SUN@@|@@CITY@@</template><script>@@BUNDLE@@</script></body></html>
+:root{--pad:clamp(46px,min(6.9vw,12.2vh),82px)}
+#profile{position:absolute;top:3vh;left:3vw;color:#eee;border:1px solid #d7c79788;background:#0a101cdf;border-radius:20px;padding:.55em 1em;max-width:21vw;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:clamp(11px,1.65vh,16px)}
+#profile:before{content:'◆';margin-right:.55em;color:#ffca6b}
+#profile:after{content:'  ✎';color:#ffca6b}
+#profileBox input,#player{width:90%;text-transform:none;letter-spacing:normal}
+dialog input{font-size:16px}
+#save,#join{background:#ffce71;color:#100c1c}
+#host,#join,#copy,#whats{border-radius:8px}
+#whats{display:inline-block;background:#126849;padding:10px;text-decoration:none;color:#fff}
+#share{padding:6px 0}
+#code{font-size:26px;letter-spacing:.15em}
+#room{width:147px}
+#invitation{color:#ffcf81;font-size:14px;margin:10px}
+#linkText{width:96%;font-size:11px;letter-spacing:0;text-transform:none}
+#lobby{overflow:auto;max-height:95dvh;touch-action:pan-y}
+#lobby *{touch-action:manipulation}
+aside{min-width:0}
+aside span{display:inline-block;max-width:74%;text-overflow:ellipsis;overflow:hidden;vertical-align:middle;white-space:nowrap}
+aside label{font:600 clamp(9px,1.4vh,13px) S;color:#ffdb9b;margin:0 5px;letter-spacing:.09em}
+aside:last-child label{color:#a3f5ff}
+#ping{position:absolute;top:15%;left:50%;transform:translateX(-50%);font:600 clamp(10px,1.5vh,15px) S;color:#a4faeb;background:#05121ed9;padding:4px 10px;border-radius:15px}
+#msg{top:23%}
+nav{bottom:max(3vh,env(safe-area-inset-bottom));align-items:flex-end;padding:0 max(4vw,env(safe-area-inset-left))}
+#stick,.pad button{pointer-events:auto;border-radius:50%;background:radial-gradient(circle at 45% 25%,#40556edb,#101525ee 59%,#030512eb);border:1px solid #97aec6b3;box-shadow:0 5px 0 #0008,0 8px 14px #0008,inset 0 1px 4px #ffffff4d;margin:0;padding:0}
+#stick{height:calc(var(--pad)*2.18);width:calc(var(--pad)*2.18);background:radial-gradient(circle,#122031c4 48%,#0a1221a8 50%,#6ea2cc52 55%,#07101cb8 57%);position:relative;display:flex;justify-content:space-between;align-items:center;touch-action:none;margin-bottom:calc(.2*var(--pad));font:22px B;color:#bdd7ea}
+#stick span{padding:6%}
+#knob{background:radial-gradient(circle at 40% 28%,#596b7d,#162435 60%,#06091a 66%,#394c69 72%);width:49%;height:49%;border-radius:50%;box-shadow:0 4px 8px #000b,inset 0 1px 2px #fff8;position:absolute;left:25.5%;top:25.5%}
+.pad{position:relative;width:calc(2.74 * var(--pad));height:calc(2.74 * var(--pad))}
+.pad button{position:absolute;width:var(--pad);height:var(--pad);min-width:0;color:var(--key);font:700 calc(.46 * var(--pad))/1 S;text-shadow:0 0 9px currentColor;display:grid;align-content:center;justify-items:center}
+.pad small{letter-spacing:0;font:600 clamp(9px,calc(.19 * var(--pad)),14px) S;color:#fff;text-shadow:none}
+.pad [data-k=i]{top:0;left:32%;--key:#70f7ca}
+.pad [data-k=l]{top:32%;left:0;--key:#fdaaef}
+.pad [data-k=k]{top:32%;right:0;--key:#ff7575}
+.pad [data-k=j]{bottom:0;left:32%;--key:#73c7ff}
+.pad button.active,.pad button:active{transform:translateY(3px) scale(.93);border-color:var(--key);box-shadow:0 0 20px var(--key),inset 0 0 12px var(--key)}
+#nova.ready{color:#fff}
+@media(max-aspect-ratio:1/1){:root{--pad:min(15vw,8.4vh)}#profile{top:3%;max-width:60vw}#ping{top:18%}nav{bottom:6vh}aside span{font-size:5vw;max-width:92%}aside label{display:none}}
+@media(max-height:480px){#lobby h2{font-size:20px}#lobby p{margin:4px 0;font-size:11px}dialog input,dialog button{padding:6px}#linkText{display:none}#profile{left:2vw;top:2vh}#special{top:62%}}
+
+.finished nav,.finished #back,.finished #pause,.finished #role,.finished #special{display:none}
+#result{position:fixed;inset:0;display:grid;place-items:center;background:#02071594;pointer-events:auto;z-index:5}
+#result>div{background:linear-gradient(155deg,#192b40f5,#0b0d19fc);border:1px solid #d5b674;border-radius:18px;box-shadow:0 22px 62px #0008;padding:clamp(14px,4vh,36px) 5vw;max-width:94vw}
+#winner{font:clamp(42px,10vh,92px)/1 B;margin:8px;color:#ffcf70}
+#score{font:clamp(20px,4vh,32px) B;overflow-wrap:anywhere}#vote{font:14px S;color:#b9cdd9}
+#again,#exit{padding:10px 19px;font:bold 16px S}
+#again{background:linear-gradient(#ffe7a8,#ffbc4c);color:#211310}#again:disabled{opacity:.6}
+
+.extras{display:flex;position:absolute;right:calc(4vw + 2.94*var(--pad));bottom:0;gap:7px}
+.extras button{width:calc(1.18 * var(--pad));height:calc(1.18 * var(--pad));margin:0;min-width:0;font:700 calc(.43 * var(--pad))/1 S;border-radius:50%;border:1px solid #e8c881a3;background:radial-gradient(circle at 45% 25%,#544b46,#19192cee 55%,#080a19);box-shadow:0 3px 8px #0009;color:#ffda87}
+.extras small{font:600 clamp(8px,calc(.165 * var(--pad)),14px) S;color:#fff}
+.extras button.active{box-shadow:0 0 17px #efb04d;transform:scale(.94)}
+@media(max-aspect-ratio:1/1){.extras{flex-direction:column;right:calc(4vw + 2.85*var(--pad))}}
+@media(max-height:440px) and (min-aspect-ratio:1/1){.extras{flex-direction:column;right:calc(4vw + 2.88*var(--pad))}}
+</style><body class=menu><div id=loader>ASTRA ARENA IV<div id=progress>LOADING FIGHTERS</div></div><main><button id=profile>Player</button><h1>ASTRA <em>ARENA</em> <sup>IV</sup></h1><small><button id=swap>VEER ›</button> <button id=p2>NIRA ›</button> <button id=arena>MOONFALL TEMPLE ›</button></small><footer><button id=play>FIGHT CPU &nbsp; ›</button><button id=friend>PLAY FRIEND</button><br><span>A / D &nbsp; Move　 J &nbsp; Punch　 K &nbsp; Kick　 U &nbsp; Back kick　 O &nbsp; Jump kick　 L &nbsp; Guard　 I &nbsp; Astra　 P &nbsp; Pause<br>First to two wins　·　Press I to finish at 25 HP or less</span></footer></main>
+<section><div id=cinema></div><div id=special></div><header><aside><span id=leftName>VEER</span><label id=leftHero></label> <em id=w0></em><div><i id=h0></i></div><div><i id=e0></i></div></aside><strong><span id=time></span><small id=round></small></strong><aside><em id=w1></em> <label id=rightHero></label><span id=rightName>NIRA</span><div><i id=h1></i></div><div><i id=e1></i></div></aside></header><button id=back>Menu</button> <label id=role hidden></label> <button id=pause>Ⅱ</button><div id=msg hidden></div>
+<nav><div id=stick role=group aria-label="Move left or right"><span>‹</span><span>›</span><div id=knob></div></div>
+<div class=extras><button data-k=u aria-label="Back kick">↶<small>Back kick</small></button><button data-k=o aria-label="Jump kick">↗<small>Jump kick</small></button></div><div class=pad><button data-k=l aria-label=Guard>□<small>Guard</small></button><button data-k=k aria-label=Kick>○<small>Kick</small></button><button data-k=j aria-label=Punch>×<small>Punch</small></button><button data-k=i id=nova aria-label=Astra>△<small>Astra</small></button></div></nav>
+<div id=ping hidden></div><div id=result hidden><div><small>DUEL COMPLETE</small><h2 id=winner></h2><div id=score></div><p id=vote aria-live=polite></p><button id=again>Rematch</button> <button id=exit>Exit</button></div></div></section>
+<dialog id=profileBox><h2>YOUR NAME</h2><form method=dialog><input id=nickname maxlength=16 autocomplete=nickname aria-label="Player name" placeholder="Player name"><button id=save>Save</button></form></dialog>
+<dialog id=lobby><h2>FRIEND DUEL</h2><p>Host plays left · Guest plays right</p>
+<input id=player maxlength=16 placeholder="Your name" aria-label="Your name" autocomplete=nickname>
+<div id=invitation hidden>Invitation received</div>
+<label id=routeChoice style="display:block;font:13px S;padding:3px"><input type=checkbox id=onlyRelay style="width:auto;vertical-align:middle"> Relay only · skip direct connection</label><div id=actions><button id=host>Create room</button><input id=room maxlength=8 placeholder="Room code" autocomplete=off><button id=join>Join</button></div>
+<div id=share hidden><div id=code></div><input readonly id=linkText aria-label="Invite link"><br><button id=copy>Copy link</button> <a id=whats target=_blank rel="noopener noreferrer">WhatsApp ↗</a></div>
+<p id=status aria-live=polite></p><button id=close>Back</button></dialog>
+<template id=scenery>@@SUN@@|@@CITY@@</template><script>@@BUNDLE@@</script></body></html>

@@ -3,7 +3,7 @@ import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { gunzipSync } from "three/addons/libs/fflate.module.js";
 import mocap from "./moves.json";
-import { Peer } from "peerjs";
+import { duel } from "./duel";
 const $ = (s) => document.getElementById(s),
   R = new T.WebGLRenderer({ alpha: true, antialias: true }),
   scene = new T.Scene(),
@@ -15,7 +15,13 @@ document.body.prepend(R.domElement);
 function resize() {
   cam.aspect = innerWidth / innerHeight;
   cam.updateProjectionMatrix();
-  R.setPixelRatio(Math.min(devicePixelRatio, 1.65));
+  R.setPixelRatio(
+    Math.min(
+      devicePixelRatio,
+      Math.sqrt(2100000 / (innerWidth * innerHeight)),
+      1.55,
+    ),
+  );
   R.setSize(innerWidth, innerHeight);
 }
 onresize = resize;
@@ -143,7 +149,9 @@ async function boot() {
     smooth = (x) => clamp(x) ** 2 * (3 - 2 * clamp(x)),
     moves = {
       slash: [0.43, 0.207, 14, 1.85],
-      kick: [0.69, 0.329, 21, 2.35],
+      kick: [0.46, 0.215, 16, 1.94],
+      back: [0.76, 0.375, 24, 2.08],
+      jump: [0.82, 0.39, 21, 2.44],
       nova: [0.85, 0.347, 38, 2.85],
       hurt: [0.282],
       down: [1.12],
@@ -190,32 +198,36 @@ async function boot() {
         ready: false,
       });
     }
-    for (let k in bones)
-      if (/Hand(Index|Middle|Pinky|Ring)[123]/.test(k)) bones[k].rotateX(-1.06);
+    for (const l of links)
+      l.parentLink = links.find((x) => x.name === l.parent);
+    // Each palm has a different rest orientation. Derive flexion axes before posing.
+    for (const side of ["LeftHand", "RightHand"]) {
+      const point = (k) => bones[side + k].getWorldPosition(new V());
+      const wrist = point(""),
+        palm = point("Index1")
+          .sub(wrist)
+          .cross(point("Pinky1").sub(wrist))
+          .normalize();
+      if (palm.dot(point("Thumb3").sub(wrist)) < 0) palm.negate();
+      for (const digit of ["Index", "Middle", "Ring", "Pinky", "Thumb"]) {
+        for (let i = 3; i > 0; i--) {
+          const joint = bones[side + digit + i];
+          const localNormal = palm
+            .clone()
+            .applyQuaternion(joint.getWorldQuaternion(new Q()).invert());
+          const axis = Y.clone().cross(localNormal).normalize();
+          const bend = (digit === "Thumb" ? [0, 28, 26, 30] : [0, 78, 94, 62])[
+            i
+          ];
+          joint.rotateOnAxis(axis, (bend * pi) / 180);
+        }
+      }
+    }
     const size = [2.39, 2.29, 2.475, 2.35][index] / height;
     obj.scale.setScalar(size);
     obj.visible = false;
     scene.add(obj);
-    let limb = {};
-    for (let k of ["LeftHand", "RightHand"]) {
-      let bone = bones[k],
-        guard = g(bone, 0, 0.068, 0);
-      limb[k] = guard;
-      let base = b(guard, 0x161422, 0, 0, 0, 0.062, 0.085, 0.064);
-      for (let i of [-0.098, -0.068, -0.052, 0.02])
-        cyl(
-          guard,
-          i === -0.068 ? colors[index] : 0xb89759,
-          0,
-          i,
-          0,
-          0.061,
-          0.012,
-          0.061,
-          12,
-        );
-    }
-    skins.push({ obj, bones, links, size, limb });
+    skins.push({ obj, bones, links, size });
   }
   function fighter(i) {
     let root = g(scene);
@@ -288,7 +300,7 @@ async function boot() {
   function pose(f, time, action, u, walk, guard, dt) {
     let { obj, bones, links, size } = f.skin;
     let clip =
-      action === "kick"
+      action === "jump"
         ? mocap.kick
         : action === "slash"
           ? f.alt
@@ -299,41 +311,84 @@ async function boot() {
             : null;
     let hit = action === "hurt" ? s(u * pi) : 0,
       ko = action === "down" ? smooth(u) : 0,
-      phase = time * 11,
-      step = s(phase) * walk;
+      travel = f.x - (f.prevX ?? f.x);
+    f.prevX = f.x;
+    f.stride =
+      ((f.stride ?? 0) +
+        (clamp(travel, -0.23, 0.23) * f.dir * walk) / 2.1 +
+        1) %
+      1;
+    const stride = f.stride,
+      running = walk * (1 - guard) * (1 - ko);
+
     let blend = clip ? smooth(u / 0.23) * smooth((1 - u) / 0.25) : 0;
-    let lean = clip ? s(u * pi) : 0;
+    const spin = action === "back",
+      lowKick = action === "kick",
+      strike = spin || lowKick;
+    const lift = smooth(u / 0.34) * smooth((1 - u) / 0.36);
+    const extension = smooth((u - 0.24) / 0.225) * smooth((0.8 - u) / 0.24);
+    const turn = spin ? pi * (smooth(u / 0.39) + smooth((u - 0.57) / 0.43)) : 0;
+    let lean = clip || strike ? s(u * pi) : 0;
     f.root.rotation.y = f.dir * (pi / 2 - (state === "menu" ? 0.37 : 0.14));
-    obj.rotation.set(-hit * 0.41 - ko * 1.51, 0, 0);
+    obj.rotation.set(-hit * 0.41 - ko * 1.51, turn, 0, "YXZ");
     obj.position.set(
       0,
       0,
-      -ko * 0.33 + lean * (action === "kick" ? 0.28 : 0.39) - hit * 0.16,
+      -ko * 0.33 +
+        lean * (spin ? 0.26 : action === "jump" ? 0.14 : 0.29) -
+        hit * 0.16,
     );
     for (let l of links) {
       let { name, b, bind, parent, world, local } = l;
       sample(mocap.idle, name, 0.5 + 0.48 * s(time * 2.1 + f.id), base);
+      if (running > 0.005) {
+        const lower = /Leg|Foot|ToeBase|Hips/.test(name);
+        base.slerp(
+          sample(mocap.run, name, stride, raw),
+          running * (lower ? 0.89 : 0.13),
+        );
+      }
       if (clip) base.slerp(sample(clip, name, u, raw), blend);
       if (name.endsWith("Foot") || name.endsWith("ToeBase")) {
         const planted = new Q().setFromAxisAngle(
           Y,
           name.startsWith("Left") ? 0.22 : -0.3,
         );
-        base.slerp(planted, (1 - blend) * 0.94);
+        base.slerp(planted, (1 - blend) * (1 - running * 0.76) * 0.94);
+      }
+      // Body-local +Z points toward the opponent before the pivot.
+      if (strike) {
+        if (name === "Hips") base.slerp(raw.identity(), lift * 0.83);
+        if (name === "RightUpLeg")
+          base.slerp(
+            raw.setFromAxisAngle(
+              X,
+              spin ? 0.25 + 1.5 * extension : -1.19 - 0.53 * extension,
+            ),
+            lift,
+          );
+        if (name === "RightLeg")
+          base.slerp(
+            raw.setFromAxisAngle(
+              X,
+              spin ? 1.34 + 0.52 * extension : 0.42 - 1.88 * extension,
+            ),
+            lift,
+          );
+        if (name === "RightFoot" || name === "RightToeBase")
+          base.slerp(
+            raw.setFromAxisAngle(X, spin ? 1.26 : 0.14 + extension * 0.18),
+            lift,
+          );
+        if (name === "LeftUpLeg")
+          base.slerp(raw.setFromAxisAngle(X, -0.21), lift * 0.92);
+        if (name === "LeftLeg")
+          base.slerp(raw.setFromAxisAngle(X, 0.23), lift * 0.94);
       }
       world.copy(base).multiply(bind);
-      let par = links.find((k) => k.name === parent);
+      let par = l.parentLink;
       local.copy(world);
       if (par) local.premultiply(tmp.copy(par.world).invert());
-      if (/UpLeg$/.test(name))
-        local.multiply(
-          tmp.setFromAxisAngle(
-            X,
-            (name.startsWith("Left") ? 1 : -1) * step * 0.34,
-          ),
-        );
-      if (/^(Left|Right)Leg$/.test(name))
-        local.multiply(tmp.setFromAxisAngle(X, -Math.abs(step) * 0.24));
       if (ko && name.endsWith("UpLeg"))
         local.slerp(
           bind.clone().premultiply(links[0].bind.clone().invert()),
@@ -343,9 +398,14 @@ async function boot() {
         local.multiply(
           tmp.setFromAxisAngle(
             X,
-            guard * 0.32 - hit * 0.4 + 0.03 * s(time * 3),
+            (spin ? 0.83 : lowKick ? -0.29 : 0) * lift +
+              guard * 0.32 -
+              hit * 0.4 +
+              0.03 * s(time * 3),
           ),
         );
+      if (spin && name === "Neck")
+        local.multiply(tmp.setFromAxisAngle(Y, -0.83 * lift));
       if (name.endsWith("ForeArm"))
         local.multiply(tmp.setFromAxisAngle(X, -guard * 0.54));
       if (!f.initialized) b.quaternion.copy(local);
@@ -366,8 +426,9 @@ async function boot() {
     obj.position.y =
       0.075 -
       low +
-      (action === "kick" ? 0.54 * blend * s(pi * u) : 0) +
-      ko * 0.16;
+      (action === "jump" ? 0.54 * blend * s(pi * u) : 0) +
+      ko * 0.16 +
+      running * 0.043 * (1 + Math.sin(stride * 4 * pi));
   }
   let state = "menu",
     clock = 0,
@@ -396,6 +457,37 @@ async function boot() {
     o.connect(v).connect(audio.destination);
     o.start();
     o.stop(t + d);
+  }
+  // Thin camera-facing flame sheets, with independent noise for each brazier.
+  const heatClock = { value: 0 };
+  const flameMaterial = new T.ShaderMaterial({
+    uniforms: { t: heatClock },
+    transparent: true,
+    depthWrite: false,
+    blending: T.AdditiveBlending,
+    vertexShader: `varying vec2 q;varying float seed;
+ void main(){q=uv;seed=modelMatrix[3].x*11.;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
+    fragmentShader: `varying vec2 q;varying float seed;uniform float t;
+ float hash(vec2 v){return fract(sin(dot(v,vec2(127.1,311.7)))*43758.54);}
+ float noise(vec2 p){
+ vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
+ return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1)),f.x),f.y);}
+ void main(){
+ float y=q.y,x=q.x-.5;
+ float wind=noise(vec2(2.*y-t*2.,seed));
+ x+=y*(wind-.5)*.42;
+ float k=noise(vec2(10.*x+seed,y*5.-t*4.));
+ float d=abs(x)*3.35+y*1.22+.53*(k-.48)+.11*sin(t*8.+seed);
+ float a=(1.-smoothstep(.41,1.,d))*smoothstep(0.,.08,y)*(1.-smoothstep(.66,1.,y));
+ vec3 hot=mix(vec3(1.,.14,.01),vec3(1.,.94,.46),1.-smoothstep(.15,.65,d));
+ gl_FragColor=vec4(hot,a)+vec4(1.,.28,.03,.12)*.48*max(0.,1.-length(vec2(x*2.,y*1.3)));
+ }`,
+  });
+  for (let x of [-6, -4, -2, 2, 4, 6]) {
+    const flame = new T.Mesh(new T.PlaneGeometry(0.79, 1.13), flameMaterial);
+    flame.position.set(x, 1.45, -3.8);
+    scene.add(flame);
+    cyl(scene, 0x824d24, x, 0.926, -3.8, 0.21, 0.11, 0.115, 12);
   }
   const signature = ["SOLAR BREAK", "ION STORM", "VOID CRUSH", "PHOENIX RISE"];
   let pulse = 0,
@@ -438,7 +530,14 @@ async function boot() {
     let final = e.hp === 0,
       superhit = final || f.action === "nova";
     let x = e.x + e.dir * 0.22,
-      y = f.action === "kick" ? 1.66 : 1.96;
+      y =
+        f.action === "kick"
+          ? 1.12
+          : f.action === "back"
+            ? 1.44
+            : f.action === "jump"
+              ? 1.73
+              : 1.96;
     pulse = superhit ? 1 : 0.55;
     flare.color.set(e.block ? "#e4eeff" : f.glow);
     flare.position.set(x, y, 0.61);
@@ -509,15 +608,12 @@ async function boot() {
     trail.material.transparent = true;
     f.trail = trail;
   }
-  let peer,
-    conn,
+  let session,
     side = "",
     remote = new Set(),
     pending = "",
     sendAt = 0,
-    deadline,
     seen = 0,
-    draws = [],
     sequence = 0,
     remoteSeq = 0,
     previous = 0;
@@ -525,26 +621,92 @@ async function boot() {
   function say(v) {
     $("status").textContent = v;
   }
+  let gameId = 1,
+    myVote = false,
+    theirVote = false;
+  function resetVotes() {
+    myVote = theirVote = false;
+    $("result").hidden = true;
+    document.body.classList.remove("finished");
+  }
+  function restart() {
+    gameId++;
+    resetVotes();
+    remote.clear();
+    players.forEach((f) => {
+      f.wins = 0;
+      f.initialized = false;
+    });
+    round = 1;
+    reset();
+    sound(480, 0.35);
+    if (side === "host") snap();
+  }
+  function showResult() {
+    keys.clear();
+    $("result").hidden = false;
+    document.body.classList.add("finished");
+    $("msg").hidden = true;
+    const mine = side === "guest" ? 1 : 0;
+    $("winner").textContent = players[mine].wins === 2 ? "VICTORY" : "DEFEAT";
+    $("score").textContent = players
+      .map(
+        (f, i) =>
+          (i === mine
+            ? me || names[f.id]
+            : side
+              ? rival || names[f.id]
+              : "CPU") +
+          "  " +
+          f.wins,
+      )
+      .join("    —    ");
+    $("vote").textContent = myVote
+      ? "Waiting for your friend…"
+      : theirVote
+        ? "Your friend wants a rematch"
+        : "Play again with the same fighters?";
+    $("again").textContent = myVote
+      ? "Requested"
+      : theirVote
+        ? "Accept rematch"
+        : "Rematch";
+    $("again").disabled = myVote;
+  }
+  function vote() {
+    if (state !== "result" || myVote) return;
+    if (!side) return restart();
+    myVote = true;
+    if (side === "host" && theirVote) return restart();
+    showResult();
+    if (side === "host") snap();
+    else input();
+  }
+  $("again").onclick = vote;
+  $("exit").onclick = () => leave();
   function send(data) {
-    if (conn?.open) conn.send(data);
+    session?.send({ ...data, name: me, gameId, vote: myVote });
   }
   function leave(reason = "") {
     keys.clear();
-    let old = peer;
-    peer = conn = null;
-    clearTimeout(deadline);
+    gameId = 1;
+    resetVotes();
+    const old = session;
+    session = null;
     side = "";
+    rival = "";
+    $("ping").hidden = true;
     remote.clear();
     pending = "";
     sequence = remoteSeq = 0;
-    draws = [];
-    old?.destroy();
+
+    old?.stop();
     $("pause").hidden = false;
     $("role").hidden = true;
     $("code").textContent = "";
     reset(true);
     if (reason) {
-      $("lobby").showModal();
+      showLobby();
       say(reason);
     }
   }
@@ -571,20 +733,38 @@ async function boot() {
   function data(d) {
     if (!d || typeof d !== "object") return;
     seen = performance.now();
+    rival = cleanName(d.name);
     if (side === "host") {
-      if (!Array.isArray(d.keys)) return;
+      if (!Array.isArray(d.keys) || !Number.isSafeInteger(d.sequence)) return;
+      if (d.gameId !== gameId) return;
+      if (state === "result") {
+        if (d.vote === true && !theirVote) {
+          theirVote = true;
+          if (myVote) return restart();
+          showResult();
+        }
+        return;
+      }
       remote = new Set(d.keys.slice(0, 3));
       if (
         d.sequence > remoteSeq &&
-        ["slash", "kick", "nova"].includes(d.buffer)
+        ["slash", "kick", "back", "jump", "nova"].includes(d.buffer)
       ) {
         pending = d.buffer;
         remoteSeq = d.sequence;
         previous = clock;
       }
-    } else if (d.p?.length === 2) {
+    } else if (Array.isArray(d.p) && d.p.length === 2) {
       if (
-        !["fight", "end"].includes(d.state) ||
+        ![d.seconds, d.clock, d.round, d.shake].every(Number.isFinite) ||
+        typeof d.msg !== "string" ||
+        d.msg.length > 60
+      )
+        return;
+      if (
+        !["fight", "end", "result"].includes(d.state) ||
+        !Number.isSafeInteger(d.gameId) ||
+        d.gameId < gameId ||
         !d.p.every(
           (v) =>
             Array.isArray(v) &&
@@ -598,6 +778,15 @@ async function boot() {
         )
       )
         return;
+      if (d.gameId > gameId) {
+        gameId = d.gameId;
+        resetVotes();
+        reset();
+        players.forEach((f) => {
+          f.initialized = false;
+          f.target = f.x;
+        });
+      }
       select(d.stageNo, d.swap);
       $("role").textContent = "YOU · " + names[players[1].id];
       for (let i = 0; i < 2; i++) {
@@ -615,7 +804,10 @@ async function boot() {
             { ...f, hp: v[1] },
           );
         }
-        if (f.action !== v[3] && ["kick", "slash", "nova"].includes(v[3]))
+        if (
+          f.action !== v[3] &&
+          ["kick", "back", "jump", "slash", "nova"].includes(v[3])
+        )
           sound(150, 0.12);
         attrs.forEach((k, j) => {
           if (k === "x") f.target = v[j];
@@ -625,115 +817,170 @@ async function boot() {
       clock = d.clock;
       seconds = d.seconds;
       round = d.round;
+      const show =
+        d.state === "result" && (state !== "result" || theirVote !== d.vote);
       state = d.state;
+      if (state === "result") {
+        theirVote = d.vote === true;
+        if (show) showResult();
+      }
       shake = d.shake;
       $("msg").hidden = state !== "end";
       $("msg").textContent =
         { VICTORY: "DEFEAT", DEFEAT: "VICTORY" }[d.msg] || d.msg;
     }
   }
+  const cleanName = (name) =>
+    typeof name === "string"
+      ? name
+          .replace(/[^\p{L}\p{M}\p{N} ._-]/gu, "")
+          .trim()
+          .slice(0, 16)
+      : "";
+  let me = "",
+    rival = "",
+    invite = new URLSearchParams(location.hash.slice(1)).get("duel");
+  if (!/^[A-Z2-9]{8}$/.test(invite || "")) invite = "";
+  try {
+    me = cleanName(localStorage.getItem("astra.player"));
+  } catch {}
+  function setName(v) {
+    me = cleanName(v);
+    $("profile").textContent = me || "Your name";
+    try {
+      localStorage.setItem("astra.player", me);
+    } catch {}
+  }
+  setName(me);
+  $("profile").onclick = () => {
+    $("nickname").value = me;
+    $("profileBox").showModal();
+    $("nickname").focus();
+  };
+  $("save").onclick = () => setName($("nickname").value);
+  function clearInvite() {
+    invite = "";
+    if (location.hash.startsWith("#duel="))
+      history.replaceState(null, "", location.pathname + location.search);
+  }
+  function showLobby() {
+    $("player").value = me;
+    $("routeChoice").hidden = location.protocol === "file:";
+    $("onlyRelay").checked = new URLSearchParams(location.hash.slice(1)).has(
+      "relay",
+    );
+    $("onlyRelay").disabled = false;
+    $("room").value = invite;
+    $("host").hidden = $("room").hidden = $("invitation").hidden = false;
+    $("host").hidden = $("room").hidden = !!invite;
+    $("invitation").hidden = !invite;
+    $("join").textContent = invite ? "Join duel" : "Join";
+    $("actions").hidden = false;
+    $("share").hidden = true;
+    $("player").disabled = false;
+    say(
+      invite
+        ? "Confirm your name and join your friend."
+        : "Start a room to invite a friend or enter their code.",
+    );
+    $("lobby").showModal();
+  }
   function openRoom(host) {
-    let code = host
+    if (session) return;
+    const alphabet = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
+    const code = host
       ? Array.from(
           crypto.getRandomValues(new Uint8Array(8)),
-          (n) => "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"[n % 32],
+          (n) => alphabet[n % 32],
         ).join("")
       : $("room").value.trim().toUpperCase();
     if (!/^[A-Z2-9]{8}$/.test(code))
       return say("Enter the eight-character code.");
-    leave();
+    setName($("player").value);
     audio ??= new AudioContext();
     audio.resume();
+    $("player").disabled = true;
+    $("actions").hidden = true;
     say("Connecting…");
-    let prefix = "astra-duel-v3-",
-      server = new Peer(host ? prefix + code : undefined, {
-        secure: true,
-        config: { iceServers: [{ urls: "stun:stun.l.google.com:19302" }] },
-      });
-    peer = server;
-    function fail(msg) {
-      if (server === peer) leave(msg);
-    }
-    deadline = setTimeout(
-      () => fail("Could not connect. Check internet or try another network."),
-      22000,
-    );
-    function bind(ch) {
-      if (conn || server !== peer) {
-        ch.close();
-        return;
-      }
-      conn = ch;
-      ch.on("data", (d) => {
-        if (ch === conn && side) data(d);
-      });
-      ch.on("open", () => {
-        if (server !== peer) return;
-        clearTimeout(deadline);
+    const relayOnly = $("onlyRelay").checked;
+    $("onlyRelay").disabled = true;
+    session = duel({
+      code,
+      host,
+      relayOnly,
+      ready() {
+        if (!host || side) return;
+        const link =
+          (location.protocol === "file:"
+            ? "https://street-fighter-gamma.vercel.app/astra.html"
+            : location.origin + location.pathname) +
+          "#duel=" +
+          code +
+          (relayOnly ? "&relay=1" : "");
+        $("share").hidden = false;
+        $("linkText").value = link;
+        $("whats").href =
+          "https://wa.me/?text=" +
+          encodeURIComponent("Join my Astra Arena duel! " + link);
+        $("code").textContent = code;
+        $("copy").textContent = "Copy link";
+        $("copy").onclick = async () => {
+          try {
+            await navigator.clipboard.writeText(link);
+            $("copy").textContent = "Copied!";
+          } catch {
+            $("linkText").focus();
+            $("linkText").select();
+            say("Select and copy the invite link.");
+          }
+        };
+        say(
+          "Share privately. Return here after sharing. Invite expires in 4 minutes.",
+        );
+      },
+      onConnect() {
+        clearInvite();
         side = host ? "host" : "guest";
         seen = performance.now();
         $("lobby").close();
         $("pause").hidden = true;
-        $("role").hidden = false;
+        $("role").hidden = $("ping").hidden = false;
+        $("ping").textContent = "Connecting…";
         $("role").textContent = "YOU · " + names[players[host ? 0 : 1].id];
         start();
         players.forEach((f) => (f.target = f.x));
         if (host) snap();
         else input();
-      });
-      ch.on("close", () => fail("Friend left the room. Create a new match."));
-      ch.on("error", () => fail("Match disconnected. Please reconnect."));
-    }
-    server.on("disconnected", () => {
-      if (!side) fail("Room unavailable. Try creating another room.");
-    });
-    server.on("error", (e) =>
-      fail(
-        e.type === "peer-unavailable"
-          ? "Room not found. Check the code."
-          : "Connection failed. Retry on a different network.",
-      ),
-    );
-    server.on("connection", (ch) => {
-      if (host && !conn && server === peer) bind(ch);
-      else ch.close();
-    });
-    server.on("open", () => {
-      if (server !== peer) return;
-      if (host) {
-        clearTimeout(deadline);
-        $("code").textContent = code;
-        say("Waiting for your friend. Keep this tab open.");
-      } else
-        bind(
-          server.connect(prefix + code, {
-            reliable: true,
-            serialization: "json",
-          }),
-        );
+      },
+      onPing(text) {
+        $("ping").textContent = text;
+      },
+      onExit: leave,
+      onData: data,
     });
   }
-  $("friend").onclick = () => {
-    say("Share the code privately. Both players need this game and internet.");
-    $("lobby").showModal();
-  };
+  $("friend").onclick = showLobby;
   $("host").onclick = () => openRoom(true);
   $("join").onclick = () => openRoom(false);
   $("close").onclick = () => {
+    clearInvite();
     leave();
     $("lobby").close();
   };
-  $("lobby").oncancel = () => leave();
+  $("lobby").oncancel = () => {
+    clearInvite();
+    leave();
+  };
   function network(now) {
     if (!side) return;
-    if (now - seen > 15000) return leave("Connection lost. Reopen the match.");
-    if (now - sendAt > (side === "host" ? 30 : 90)) {
+    if (now - seen > 15000)
+      return leave("Connection lost. Start a fresh duel.");
+    if (now - sendAt > (state === "result" ? 220 : side === "host" ? 24 : 55)) {
       sendAt = now;
       if (side === "host") snap();
       else input();
     }
   }
-
   function reset(menu = false) {
     cut = pulse = 0;
     pending = "";
@@ -764,6 +1011,8 @@ async function boot() {
   }
   function start() {
     if (state !== "menu") return;
+    gameId = 1;
+    resetVotes();
     audio ??= new AudioContext();
     audio.resume();
     round = 1;
@@ -809,14 +1058,23 @@ async function boot() {
       if (f.action && (f.age += dt) >= moves[f.action][0]) f.action = "";
       f.block =
         !f.action && (bot ? dist < 2.6 && intent > 0.74 : controls.has("l"));
-      if (bot && dist < 1.85 && intent > 0.28 && intent < 0.74)
+      if (
+        bot &&
+        dist < (intent > 0.68 ? 2.45 : 1.85) &&
+        intent > 0.28 &&
+        intent < 0.74
+      )
         attack(
           f,
           f.power === 100
             ? "nova"
-            : dist < 1.8 && intent < 0.45
-              ? "kick"
-              : "slash",
+            : intent > 0.68
+              ? "jump"
+              : intent < 0.36
+                ? "back"
+                : dist < 1.8 && intent < 0.45
+                  ? "kick"
+                  : "slash",
         );
       if (
         f === q &&
@@ -841,6 +1099,8 @@ async function boot() {
         -3.48,
         3.48,
       );
+      if (f.action === "jump" && f.age > 0.13 && f.age < 0.39 && dist > 1.42)
+        f.x += f.dir * dt * 2.5;
       if (f.action === "nova" && f.age < 0.29 && dist > 1.35)
         f.x += f.dir * dt * 3;
     }
@@ -862,7 +1122,7 @@ async function boot() {
         : m[2] +
           (f.action === "slash" && f.id === 2
             ? 2
-            : f.action === "kick" && f.id === 3
+            : ["kick", "jump", "back"].includes(f.action) && f.id === 3
               ? 3
               : 0);
       e.hp = Math.max(0, e.hp - dmg);
@@ -902,6 +1162,14 @@ async function boot() {
   function hud() {
     for (let f of players) {
       let i = f.slot ?? f.id;
+      const mine = i === (side === "guest" ? 1 : 0);
+      const player = mine ? me : side ? rival : "CPU";
+      const tag = $(i ? "rightName" : "leftName");
+      const display = player || names[f.id];
+      if (tag.textContent !== display) tag.textContent = display;
+      const sub = $(i ? "rightHero" : "leftHero");
+      const caption = player ? names[f.id] : "";
+      if (sub.textContent !== caption) sub.textContent = caption;
       $("h" + i).style.width = f.hp + "%";
       $("e" + i).style.width = f.power + "%";
       $("w" + i).textContent = "◆".repeat(f.wins || 0);
@@ -915,7 +1183,7 @@ async function boot() {
     );
   }
   function press(k) {
-    if ($("lobby").open) return;
+    if ($("lobby").open || $("profileBox").open || $("loader")) return;
     if (side && k === "p") return;
     if (k === "escape") {
       leave();
@@ -937,10 +1205,14 @@ async function boot() {
       $("pause").textContent = state === "pause" ? "▶" : "Ⅱ";
       return;
     }
-    if (state !== "fight") return;
+    if (
+      state !== "fight" ||
+      !["a", "d", "l", "i", "j", "k", "u", "o"].includes(k)
+    )
+      return;
     keys.add(k);
-    if ("jki".includes(k)) {
-      buffer = { j: "slash", k: "kick", i: "nova" }[k];
+    if ("jkiuo".includes(k)) {
+      buffer = { j: "slash", k: "kick", i: "nova", u: "back", o: "jump" }[k];
       ttl = 0.21;
       sequence++;
     }
@@ -968,6 +1240,71 @@ async function boot() {
       if (side === "guest") input();
     };
   }
+  const stick = $("stick"),
+    knob = $("knob");
+  let drag = null,
+    axis = 0,
+    lastPad = new Set();
+  function steer(x) {
+    x = clamp(x, -1, 1);
+    knob.style.transform = "translateX(" + x * 51 + "%)";
+    let dir = x < -0.19 ? -1 : x > 0.19 ? 1 : 0;
+    if (axis === dir) return;
+    if (axis) keys.delete(axis === -1 ? "a" : "d");
+    axis = dir;
+    if (dir) press(dir < 0 ? "a" : "d");
+    else if (side === "guest") input();
+  }
+  stick.onpointermove = (e) => {
+    if (e.pointerId !== drag) return;
+    const r = stick.getBoundingClientRect();
+    steer((e.clientX - r.left - r.width / 2) / (r.width * 0.32));
+  };
+  stick.onpointerdown = (e) => {
+    if (drag !== null) return;
+    drag = e.pointerId;
+    stick.setPointerCapture(drag);
+    stick.onpointermove(e);
+  };
+  stick.onlostpointercapture = () => {
+    drag = null;
+    steer(0);
+  };
+  function gamepad() {
+    if (!navigator.getGamepads || state === "menu") return;
+    let pad;
+    try {
+      pad = Array.from(navigator.getGamepads()).find(
+        (x) => x?.mapping === "standard",
+      );
+    } catch {
+      return;
+    }
+    const held = new Set();
+    if (pad) {
+      const map = {
+        0: "j",
+        1: "k",
+        2: "l",
+        3: "i",
+        4: "u",
+        5: "o",
+        9: "p",
+        14: "a",
+        15: "d",
+      };
+      for (const [idx, k] of Object.entries(map))
+        if (pad.buttons[idx]?.pressed) held.add(k);
+      if (Math.abs(pad.axes[0]) > 0.29) held.add(pad.axes[0] < 0 ? "a" : "d");
+    }
+    for (const k of lastPad) if (!held.has(k)) keys.delete(k);
+    for (const k of held)
+      if (!lastPad.has(k)) {
+        if (state === "result" && k === "j") vote();
+        else press(k);
+      }
+    lastPad = held;
+  }
   $("play").onclick = start;
   $("pause").onclick = () => press("p");
   $("back").onclick = () => leave();
@@ -977,20 +1314,46 @@ async function boot() {
   }
   select(0, 0);
   $("loader").remove();
-  let last = performance.now(),
+  let slow = 0,
+    last = performance.now(),
     acc = 0,
     viewX = 0,
     viewZ = Math.max(4.85, 6.32 / cam.aspect) / 0.48;
   reset(true);
+  if (invite) showLobby();
+  const padButtons = [...document.querySelectorAll("[data-k]")];
   function frame(now) {
     let dt = clamp((now - last) / 1000, 0, 0.08);
+    if (
+      ((state === "menu" || state === "result") && dt < 0.029) ||
+      (state === "pause" && dt < 0.06)
+    ) {
+      requestAnimationFrame(frame);
+      return;
+    }
     last = now;
+    if (state === "fight" && document.visibilityState === "visible") {
+      slow = clamp(slow + (dt > 0.032 ? 1 : -0.45), 0, 40);
+      if (slow === 40 && R.getPixelRatio() > 0.86) {
+        R.setPixelRatio(Math.max(0.85, R.getPixelRatio() * 0.82));
+        slow = 0;
+      }
+    }
+    gamepad();
     network(now);
+    for (let button of padButtons)
+      button.classList.toggle("active", keys.has(button.dataset.k));
+    heatClock.value = clock;
     if (state !== "pause") {
       if (side === "guest") {
         clock += dt;
         for (let f of players) {
-          f.x += (f.target - f.x) * (1 - Math.exp(-dt * 30));
+          const dir =
+            f.slot === 1 && !f.action && !keys.has("l")
+              ? Number(keys.has("d")) - Number(keys.has("a"))
+              : 0;
+          const goal = clamp(f.target + dir * 0.092, -3.48, 3.48);
+          f.x += (goal - f.x) * (1 - Math.exp(-dt * (dir ? 45 : 31)));
           if (f.action) f.age += dt * (state === "end" ? 0.45 : 1);
         }
       } else {
@@ -1007,8 +1370,9 @@ async function boot() {
             players.forEach((f) => (f.age += (wait > 2.22 ? 0.24 : 1) / 120));
             if ((wait -= 1 / 120) <= 0) {
               if (players.some((f) => f.wins === 2)) {
-                $("play").textContent = "REMATCH  ›";
-                leave();
+                state = "result";
+                showResult();
+                if (side === "host") snap();
               } else {
                 round++;
                 reset();
@@ -1024,7 +1388,8 @@ async function boot() {
         f.root.position.x = f.shadow.position.x = f.x;
         pose(f, clock, f.action, u, f.walk, f.guard, dt);
         let t = f.trail;
-        t.visible = ["nova", "kick"].includes(f.action) && u > 0.24 && u < 0.65;
+        t.visible =
+          ["nova", "back", "jump"].includes(f.action) && u > 0.24 && u < 0.65;
         t.position.set(f.x, 1.27, 0.65);
         t.scale.set(f.dir * (f.action === "nova" ? 1.7 : 1.23), 1, 1);
         t.rotation.z = f.dir * (0.88 - u * 2.3) * (f.alt ? -1 : 1);
