@@ -1,0 +1,64 @@
+<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1,user-scalable=no"><title>Astra Arena III</title><style>
+@font-face{font-family:B;src:url(data:font/woff2;base64,BTYPE)}
+@font-face{font-family:S;src:url(data:font/woff2;base64,STYPE)}
+*{box-sizing:border-box;touch-action:none;user-select:none}
+body{height:100vh;margin:0;overflow:hidden;background:#130c1e url(data:image/webp;base64,SCENE) center top/100% 82% no-repeat;color:#fff5de;font:15px S}
+canvas,main,section{position:fixed;inset:0}main,section{background:linear-gradient(#10081bea,transparent 30%,transparent 66%,#060511e8);text-align:center;pointer-events:none}
+main{display:none}.menu main{display:block}.menu section,[hidden]{display:none}
+button{cursor:pointer;pointer-events:auto;color:inherit;background:#15152bc9;border:1px solid #fff5;font:inherit;border-radius:10px;outline:none}
+button:active,.ready{background:#b95d17}
+h1{font:clamp(52px,min(11vw,16vh),160px)/.94 B;margin:4vh 0 1vh;filter:drop-shadow(0 5px 0 #481c23);letter-spacing:-.02em}
+em{color:#ffd277;font-style:normal}
+small{font: bold clamp(9px,1.55vh,16px) S;letter-spacing:.3em;text-shadow:0 2px 3px #11091c}
+footer{position:absolute;bottom:3vh;width:100%;font-size:clamp(10px,1.8vh,16px);color:#e9ddce}
+#play{display:block;margin:0 auto 1.8vh;background:linear-gradient(#ffe7a8,#ffb73e);color:#351b19;border:2px solid #fff2c6;box-shadow:0 4px #9b4916,0 10px 45px #ff982d42;transform:skewX(-9deg);font:clamp(22px,4vh,48px) B;padding:1vh 6vw}
+#play:hover{filter:brightness(1.16)}
+header{display:flex;align-items:center;gap:2vw;padding:3vh 4vw;text-align:left;font:clamp(21px,4.8vh,50px)/1 B}
+aside{flex:1}aside:last-child{text-align:right}aside:last-child i{margin-left:auto;background:#54f6ef}
+aside div{margin:5px 0;background:#241322;transform:skew(-12deg);border:1px solid #fff5}i{display:block;height:1.75vh;background:#ffb349;transition:width .14s}div+div i{height:.66vh;background:white}
+strong{text-align:center}strong small{display:block;letter-spacing:.15em}
+#msg{position:absolute;top:30%;width:100%;font:9vh B;text-shadow:1px 4px 10px #121}
+nav{display:flex;justify-content:space-between;align-items:end;position:absolute;bottom:3vh;width:100%;padding:0 3vw}
+nav button{height:clamp(42px,10vh,84px);min-width:clamp(40px,10vh,84px);border-radius:50%;font:clamp(16px,3vh,28px) B;margin:2px}
+nav small{display:block;font:11px S;letter-spacing:0}#pause,#back{padding:5px 10px;font:14px S}
+@media(max-aspect-ratio:1/1){footer{bottom:10vh;padding:0 6vw;line-height:2}h1{margin-top:13vh;font-size:15vw}nav button{min-width:12vw;height:12vw;margin:1px}nav{padding:1vw;bottom:10vh}nav small{font-size:9px}header{padding:5vh 3vw}strong small{font-size:8px}body{background-size:auto 60%;background-repeat:no-repeat}}
+
+#play,#friend{display:inline-block;font:clamp(18px,3.5vh,40px) B;padding:1vh 4vw;margin:0 5px 1.9vh;transform:skew(-7deg)}
+#friend{background:#101d2bf5;border:1px solid #83e9f3;color:#cefffc;box-shadow:0 4px #125663}
+#friend:hover{background:#20445e}
+dialog{color:#ffefd1;text-align:center;background:linear-gradient(145deg,#152835,#080911);border:1px solid #c29852;border-radius:18px;max-width:95vw;width:410px;padding:18px;max-height:96vh;touch-action:pan-y}
+dialog::backdrop{background:#020715bc;backdrop-filter:blur(6px)}
+dialog h2{margin:0 0 10px;font:32px B}
+dialog button,dialog input{padding:10px;margin:4px;background:#223443;color:white;border:1px solid #527685;border-radius:6px;font:bold 15px S}
+dialog input{width:144px;text-align:center;text-transform:uppercase;user-select:text;letter-spacing:.1em}
+dialog p{font-size:13px;color:#b8cbd3;margin:8px}
+#code{font:34px S;letter-spacing:.14em;color:#ffd783;user-select:text}
+#host{background:#f4ba53;color:#181020}
+#role{font-size:12px;color:#fff;background:#090d1ed9;padding:4px}
+#close{border:0;background:none;color:#efbe81}
+@media(max-height:500px){footer{bottom:1vh}footer span{display:none}dialog{padding:8px}dialog h2{font-size:24px;margin:0}}
+
+#swap,#p2,#arena{font:bold clamp(10px,1.65vh,16px) S;padding:4px 10px;letter-spacing:.1em;border-color:#ffda8973;background:#090e1cdd}
+#swap:hover,#arena:hover{color:#ffca62}
+@media(max-height:450px){h1{margin-top:1vh;font-size:13vh}}
+
+#loader{position:fixed;inset:0;z-index:10;display:grid;place-content:center;text-align:center;background:#050814;color:#fed390;font:52px B}
+#progress{font:14px S;letter-spacing:.2em}
+h1{font-size:min(12vh,12vw);margin-top:2vh}
+#swap,#p2,#arena{border-radius:4px;min-width:10vw;padding:6px 14px}
+#swap{color:#ffc066}#p2{color:#71efee}
+@media(max-aspect-ratio:1/1){h1{margin-top:11vh}#swap,#p2,#arena{padding:7px}}
+
+#cinema{position:absolute;inset:0;opacity:0;background:radial-gradient(ellipse,transparent 33%,#040719e6);pointer-events:none}
+#special{font:italic 6vh B;text-shadow:1px 2px 8px #000;position:absolute;top:68%;width:100%;opacity:0}
+#msg{top:21%;font-size:7vh}
+sup{font-size:.5em;color:#ffe3aa}
+#nova.ready{background:linear-gradient(145deg,#ffd873,#ba4308);color:#130720;box-shadow:0 0 24px #fab53388}
+@media(max-height:450px){#swap,#p2,#arena{padding:2px 10px}nav button{height:43px;min-width:43px}}
+
+#back,#pause,#role{position:absolute;top:15%;padding:4px 9px;font-size:clamp(10px,1.8vh,14px)}
+#back{left:4vw}#role,#pause{right:4vw;border-radius:6px}#msg{top:17%;font-size:6vh}
+@media(max-aspect-ratio:1/1){#back,#pause,#role{top:14%}#msg{top:22%}}
+</style><body class=menu><div id=loader>ASTRA ARENA III<div id=progress>LOADING FIGHTERS</div></div><main><h1>ASTRA <em>ARENA</em> <sup>III</sup></h1><small><button id=swap>VEER ›</button> <button id=p2>NIRA ›</button> <button id=arena>MOONFALL TEMPLE ›</button></small><footer><button id=play>FIGHT CPU &nbsp; ›</button><button id=friend>PLAY FRIEND</button><br><span>A / D &nbsp; Move　 J &nbsp; Punch　 K &nbsp; Kick　 L &nbsp; Guard　 I &nbsp; Astra　 P &nbsp; Pause<br>First to two wins　·　Press I to finish at 25 HP or less</span></footer></main>
+<section><div id=cinema></div><div id=special></div><header><aside><span id=leftName>VEER</span> <em id=w0></em><div><i id=h0></i></div><div><i id=e0></i></div></aside><strong><span id=time></span><small id=round></small></strong><aside><em id=w1></em> <span id=rightName>NIRA</span><div><i id=h1></i></div><div><i id=e1></i></div></aside></header><button id=back>Menu</button> <label id=role hidden></label> <button id=pause>Ⅱ</button><div id=msg hidden></div>
+<nav><div><button data-k=a>◀</button><button data-k=d>▶</button></div><div><button data-k=l>L<small>Guard</small></button><button data-k=k>K<small>Kick</small></button><button data-k=j>J<small>Punch</small></button><button data-k=i id=nova>I<small>Astra</small></button></div></nav></section><dialog id=lobby><h2>FRIEND DUEL</h2><p>Host plays left · Guest plays right</p><button id=host>Create room</button><div id=code></div><input id=room maxlength=8 placeholder="Room code" autocomplete=off><button id=join>Join</button><p id=status>Share your code privately. Both players need this game and internet.</p><button id=close>Back</button></dialog><template id=scenery>@@SUN@@|@@CITY@@</template><script>@@BUNDLE@@</script></body></html>

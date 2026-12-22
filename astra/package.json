@@ -1,0 +1,14 @@
+{
+  "dependencies": {
+    "peerjs": "^1.5.5",
+    "three": "^0.180.0"
+  },
+  "name": "astra-browser",
+  "private": true,
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  },
+  "scripts": {
+    "build": "node build.cjs"
+  }
+}
