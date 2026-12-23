@@ -12,7 +12,10 @@ async function run(browser) {
       viewport: { width: 844, height: 390 },
     });
     p.setDefaultTimeout(45000);
-    p.on("pageerror", (e) => errors.push(e.message));
+    p.on("pageerror", (e) => {
+      errors.push(e.message);
+      console.error("Browser error", e.message);
+    });
     await p.addInitScript(() => {
       const Native = WebSocket;
       window.WebSocket = class extends Native {
@@ -89,6 +92,27 @@ async function run(browser) {
       i < 430 && !(await host.locator("#result").isVisible());
       i++
     ) {
+      if (i % 25 === 0) {
+        // Keep enough information to diagnose desync or a stalled connection.
+        const info = await Promise.all(
+          [host, guest].map((p) =>
+            p.evaluate(() => {
+              const text = (id) => document.getElementById(id).textContent;
+              return [
+                text("round"),
+                text("time"),
+                document.getElementById("h1").style.width,
+                text("ping"),
+                document.getElementById("recover").hidden
+                  ? "playing"
+                  : "waiting",
+              ].join(" ");
+            }),
+          ),
+        );
+        console.log(info.join(" / "));
+        assert.deepEqual(errors, []);
+      }
       if (i % 8 === 0) {
         await host.keyboard.up("d");
         await host.keyboard.down("d");
