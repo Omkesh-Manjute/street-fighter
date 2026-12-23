@@ -1,4 +1,4 @@
-<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1,user-scalable=no"><title>Astra Arena IV</title><style>
+<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1,user-scalable=no"><title>Astra Arena V</title><style>
 @font-face{font-family:B;src:url(data:font/woff2;base64,BTYPE)}
 @font-face{font-family:S;src:url(data:font/woff2;base64,STYPE)}
 *{box-sizing:border-box;touch-action:none;user-select:none}
@@ -106,17 +106,78 @@ nav{bottom:max(3vh,env(safe-area-inset-bottom));align-items:flex-end;padding:0 m
 #again,#exit{padding:10px 19px;font:bold 16px S}
 #again{background:linear-gradient(#ffe7a8,#ffbc4c);color:#211310}#again:disabled{opacity:.6}
 
-.extras{display:flex;position:absolute;right:calc(4vw + 2.94*var(--pad));bottom:0;gap:7px}
-.extras button{width:calc(1.18 * var(--pad));height:calc(1.18 * var(--pad));margin:0;min-width:0;font:700 calc(.43 * var(--pad))/1 S;border-radius:50%;border:1px solid #e8c881a3;background:radial-gradient(circle at 45% 25%,#544b46,#19192cee 55%,#080a19);box-shadow:0 3px 8px #0009;color:#ffda87}
-.extras small{font:600 clamp(8px,calc(.165 * var(--pad)),14px) S;color:#fff}
-.extras button.active{box-shadow:0 0 17px #efb04d;transform:scale(.94)}
-@media(max-aspect-ratio:1/1){.extras{flex-direction:column;right:calc(4vw + 2.85*var(--pad))}}
-@media(max-height:440px) and (min-aspect-ratio:1/1){.extras{flex-direction:column;right:calc(4vw + 2.88*var(--pad))}}
-</style><body class=menu><div id=loader>ASTRA ARENA IV<div id=progress>LOADING FIGHTERS</div></div><main><button id=profile>Player</button><h1>ASTRA <em>ARENA</em> <sup>IV</sup></h1><small><button id=swap>VEER ›</button> <button id=p2>NIRA ›</button> <button id=arena>MOONFALL TEMPLE ›</button></small><footer><button id=play>FIGHT CPU &nbsp; ›</button><button id=friend>PLAY FRIEND</button><br><span>A / D &nbsp; Move　 J &nbsp; Punch　 K &nbsp; Kick　 U &nbsp; Back kick　 O &nbsp; Jump kick　 L &nbsp; Guard　 I &nbsp; Astra　 P &nbsp; Pause<br>First to two wins　·　Press I to finish at 25 HP or less</span></footer></main>
-<section><div id=cinema></div><div id=special></div><header><aside><span id=leftName>VEER</span><label id=leftHero></label> <em id=w0></em><div><i id=h0></i></div><div><i id=e0></i></div></aside><strong><span id=time></span><small id=round></small></strong><aside><em id=w1></em> <label id=rightHero></label><span id=rightName>NIRA</span><div><i id=h1></i></div><div><i id=e1></i></div></aside></header><button id=back>Menu</button> <label id=role hidden></label> <button id=pause>Ⅱ</button><div id=msg hidden></div>
+#world{position:fixed;inset:0 0 auto 0;height:68%;background-repeat:no-repeat;background-size:201% 304%;pointer-events:none;z-index:-1}
+body{background-position:center top;background-size:100% 68%;-webkit-tap-highlight-color:transparent}
+body:has(#world:not([hidden])){background-image:none!important}
+@media(max-aspect-ratio:1.65){#world{width:118vh;left:calc(50% - 59vh)}body{background-size:118vh 68%}}
+#tools{position:fixed;display:flex;gap:.45em;right:3vw;top:3vh;z-index:4}
+#tools button,#back,#pause{display:grid;place-items:center;width:clamp(32px,5.3vh,48px);height:clamp(32px,5.3vh,48px);padding:0;border-radius:50%;background:#081320db;border:1px solid #ffd48970}
+#tools svg,#back svg{width:58%;height:58%}
+body:not(.menu) #tools{right:auto;left:calc(4vw + clamp(32px,5.3vh,48px) + 7px);top:17%}
+body:not(.menu) #help,.finished #tools{display:none}
+#back,#pause,#role,#ping{top:17%}
+#profile{height:clamp(32px,5.3vh,48px);top:3vh;left:3vw}
+#profile,#back,#pause,#tools button{box-shadow:inset 0 1px 3px #fff2,0 4px 14px #050b1750}
+#profile:before{content:'◆'}
+h1{font-size:min(13vh,12vw);margin:0 0 1.3vh;letter-spacing:-.026em;filter:drop-shadow(0 3px 0 #471812) drop-shadow(0 6px 10px #0007)}
+#edition{display:block;font:700 clamp(9px,1.5vh,15px) S;letter-spacing:.38em;color:#ffda92;padding:2vh 0 .3vh}
+#swap,#p2,#arena{padding:clamp(4px,1vh,12px) 1.5vw;min-width:8vw;border-radius:7px;cursor:pointer}
+#p2{border-color:#75e4e471}
+#arena{min-width:14vw}
+#play,#friend{min-width:19vw;padding:1.22vh 3.8vw;transition:filter .2s,transform .18s;letter-spacing:.02em;margin:0 .6vw 1.5vh}
+#play:active,#friend:active{transform:translateY(3px) skew(-7deg)}
+footer{bottom:3vh}
+footer small{letter-spacing:.16em;color:#ecdabe;font-size:clamp(9px,1.4vh,14px)}
+button:focus-visible{outline:2px solid #fff;outline-offset:3px}
+dialog{overflow:auto}
+dialog *,dialog{touch-action:pan-y}
+#settings label{display:flex;align-items:center;justify-content:space-between;margin:14px;text-align:left}
+#settings input{padding:0;width:62%;touch-action:none;accent-color:#ffca63}
+#guide{width:490px}
+#legend{display:grid;grid-template-columns:1fr 1fr;gap:6px;text-align:left}
+#legend div{font-size:13px;display:flex;align-items:center;gap:9px;background:#ffffff09;padding:6px;border-radius:6px}
+#legend svg{width:23px;height:23px;color:var(--key,#ffda8d)}
+kbd{color:#aeeff7;margin-left:auto}
+#recover{position:fixed;z-index:7;inset:0;background:#060917ac;display:grid;place-content:center;font:5vh B;pointer-events:auto}
+#recover button{margin:20px auto;font:16px S;padding:8px 20px}
+#stay,dialog form button[value=ok]{background:#ffcd72;color:#1b1621;padding:8px 24px}
+#knob{transition:transform 85ms ease-out}
+#stick{width:calc(2.22*var(--pad));height:calc(2.22*var(--pad))}
+.pad{width:calc(2.78*var(--pad));height:calc(2.78*var(--pad))}
+.pad button,.extras button{border:1px solid color-mix(in srgb,var(--key) 64%,#141d31);box-shadow:0 4px 0 #030a16c9,0 6px 14px #0008,inset 0 1px 4px #c3e3ff57,inset 0 -4px 7px #0007;background:radial-gradient(circle at 50% 5%,#39516adb,#101b2bdb 60%,#071021ed);transition:transform 70ms ease-out,box-shadow .15s}
+nav button svg{width:58%;height:58%;filter:drop-shadow(0 0 4px color-mix(in srgb,currentColor 55%,transparent))}
+.pad button{display:flex;justify-content:center;align-items:center}
+.extras{display:flex;position:absolute;right:calc(max(4vw,env(safe-area-inset-left)) + 2.98*var(--pad));bottom:0;flex-direction:column;gap:calc(.1*var(--pad))}
+.extras button{display:grid;place-items:center;--key:#ffd181;color:var(--key);width:calc(.86*var(--pad));height:calc(.86*var(--pad));margin:0;padding:0;min-width:0}
+.extras button:nth-child(2){transform:translateX(-22%)}
+.extras button[data-k=h]{--key:#c5e6fc}
+.extras button.active,.extras button:active{box-shadow:0 0 12px var(--key),inset 0 0 16px var(--key);scale:.93}
+#nova.ready{background:radial-gradient(circle at 40% 24%,#ffd57a,#b0450d 70%);border-color:#ffe096}
+#nova.ready svg{filter:drop-shadow(0 0 4px #771500)}
+#h0{background:linear-gradient(#ffecc4,#ffac36 62%,#fa7726)}
+#h1{background:linear-gradient(#dbffff,#4deceb 62%,#129eca)}
+#e0,#e1{background:#f4f7ff;box-shadow:0 0 7px #fff}
+#msg{top:25%}
+#special{font-size:clamp(16px,4.6vh,40px);top:71%}
+@media(max-height:510px){footer{bottom:1vh}footer small{display:none}#edition{padding-top:1vh}h1{font-size:11.5vh}#profile,#tools{top:2vh}#back,#pause,#role,#ping,body:not(.menu) #tools{top:18%}#special{top:68%}#legend div{padding:3px}}
+@media(max-aspect-ratio:1/1){#edition{padding-top:12vh}#swap,#p2,#arena{padding:9px 1.5vw;letter-spacing:.02em}#play,#friend{min-width:39vw;font-size:clamp(17px,5vw,30px)}footer{bottom:9vh;padding:0 1vw}footer small{font-size:9px}#ping{top:21%}#special{top:61%;font-size:6vw}nav{bottom:5vh}:root{--pad:min(14.5vw,7.8vh)}#legend div{gap:4px;font-size:12px}#legend svg{width:18px}}
+@media(max-width:360px){#legend{grid-template-columns:1fr}#guide{padding:10px}}
+
+.combo{position:absolute;opacity:0;top:31%;font:italic clamp(19px,5vh,48px) B;text-shadow:0 3px 0 #211,0 2px 10px #0008}
+#combo0{left:5%;color:#ffcf7e}#combo1{right:5%;color:#93ffff}
+.urgent{color:#ff7366}
+@keyframes appear{from{opacity:.2;translate:0 -7px}to{opacity:1;translate:0 0}}
+@media(prefers-reduced-motion:no-preference){.menu h1,.menu footer,#result>div,dialog[open]{animation:appear .26s ease-out}}
+@media(max-width:560px){#profile{max-width:54vw}aside span{max-width:74%}}
+@media(max-height:380px){#special{font-size:15px}}
+</style><body class=menu><div id=world hidden></div><div id=tools><button id=help aria-label="Controls"><svg viewBox="0 0 32 32" aria-hidden=true fill=none stroke=currentColor stroke-width="2.8" stroke-linecap=round stroke-linejoin=round><path d="M10 12a6 6 0 1 1 9 5q-3 1-3 4M16 26h.01"/></svg></button><button id=volume aria-label="Audio settings"><svg viewBox="0 0 32 32" aria-hidden=true fill=none stroke=currentColor stroke-width="2.8" stroke-linecap=round stroke-linejoin=round><path d="M4 12h5l7-6v20l-7-6H4ZM21 11q5 5 0 10M25 7q9 9 0 18"/></svg></button></div><div id=loader>ASTRA ARENA V<div id=progress>LOADING FIGHTERS</div></div><main><button id=profile>Player</button><small id=edition>◆ &nbsp; VOL. V &nbsp; ◆</small><h1>ASTRA <em>ARENA</em></h1><small><button id=swap>VEER ›</button> <button id=p2>NIRA ›</button> <button id=arena>MOONFALL TEMPLE ›</button></small><footer><button id=play>FIGHT CPU &nbsp; ›</button><button id=friend>PLAY FRIEND</button><br><small>FIRST TO TWO &nbsp; ◆ &nbsp; 9 ARENAS</small></footer></main>
+<section><div class=combo id=combo0></div><div class=combo id=combo1></div><div id=cinema></div><div id=special></div><header><aside><span id=leftName>VEER</span><label id=leftHero></label> <em id=w0></em><div><i id=h0></i></div><div><i id=e0></i></div></aside><strong><span id=time></span><small id=round></small></strong><aside><em id=w1></em> <label id=rightHero></label><span id=rightName>NIRA</span><div><i id=h1></i></div><div><i id=e1></i></div></aside></header><button id=back aria-label="Leave match"><svg viewBox="0 0 32 32" aria-hidden=true fill=none stroke=currentColor stroke-width="2.8" stroke-linecap=round stroke-linejoin=round><path d="M15 6 5 16l10 10M6 16h21"/></svg></button> <label id=role hidden></label> <button id=pause aria-label="Pause or resume">Ⅱ</button><div id=msg hidden></div>
 <nav><div id=stick role=group aria-label="Move left or right"><span>‹</span><span>›</span><div id=knob></div></div>
-<div class=extras><button data-k=u aria-label="Back kick">↶<small>Back kick</small></button><button data-k=o aria-label="Jump kick">↗<small>Jump kick</small></button></div><div class=pad><button data-k=l aria-label=Guard>□<small>Guard</small></button><button data-k=k aria-label=Kick>○<small>Kick</small></button><button data-k=j aria-label=Punch>×<small>Punch</small></button><button data-k=i id=nova aria-label=Astra>△<small>Astra</small></button></div></nav>
-<div id=ping hidden></div><div id=result hidden><div><small>DUEL COMPLETE</small><h2 id=winner></h2><div id=score></div><p id=vote aria-live=polite></p><button id=again>Rematch</button> <button id=exit>Exit</button></div></div></section>
+<div class=extras><button data-k=o aria-label="Jump kick"><svg viewBox="0 0 32 32" aria-hidden=true fill=none stroke=currentColor stroke-width="2.8" stroke-linecap=round stroke-linejoin=round><path d="M5 27 26 6M13 6h13v13M5 18l7-7"/></svg></button><button data-k=u aria-label="Back kick"><svg viewBox="0 0 32 32" aria-hidden=true fill=none stroke=currentColor stroke-width="2.8" stroke-linecap=round stroke-linejoin=round><path d="M5 14a11 11 0 1 1 3 10M5 5v10h10"/></svg></button><button data-k=h aria-label="Evade"><svg viewBox="0 0 32 32" aria-hidden=true fill=none stroke=currentColor stroke-width="2.8" stroke-linecap=round stroke-linejoin=round><path d="M15 7l-9 9 9 9M26 7l-9 9 9 9"/></svg></button></div><div class=pad><button data-k=l aria-label="Guard"><svg viewBox="0 0 32 32" aria-hidden=true fill=none stroke=currentColor stroke-width="2.8" stroke-linecap=round stroke-linejoin=round><rect x="6" y="6" width="20" height="20" rx="2"/></svg></button><button data-k=k aria-label="Kick"><svg viewBox="0 0 32 32" aria-hidden=true fill=none stroke=currentColor stroke-width="2.8" stroke-linecap=round stroke-linejoin=round><circle cx="16" cy="16" r="11"/></svg></button><button data-k=j aria-label="Punch"><svg viewBox="0 0 32 32" aria-hidden=true fill=none stroke=currentColor stroke-width="2.8" stroke-linecap=round stroke-linejoin=round><path d="M7 7l18 18M7 25 25 7"/></svg></button><button data-k=i id=nova aria-label="Astra"><svg viewBox="0 0 32 32" aria-hidden=true fill=none stroke=currentColor stroke-width="2.8" stroke-linecap=round stroke-linejoin=round><path d="M16 5 28 26H4Z"/></svg></button></div></nav>
+<div id=ping hidden></div><div id=result hidden><div><small id=match>DUEL COMPLETE</small><h2 id=winner></h2><div id=score></div><p id=vote aria-live=polite></p><button id=again>Rematch</button> <button id=exit>Exit</button></div></div><div id=recover hidden role=status>RECONNECTING…<button id=quit>Leave duel</button></div></section>
+<dialog id=leaveBox><h2>LEAVE DUEL?</h2><p>This ends the room for both players.</p><button id=stay>Stay</button><button id=confirmLeave>Leave</button></dialog>
+<dialog id=settings><h2>AUDIO</h2><label>Music<input id=music type=range min=0 max=100></label><label>Effects<input id=effects type=range min=0 max=100></label><form method=dialog><button value=ok>Done</button></form></dialog>
+<dialog id=guide><h2>CONTROLS</h2><div id=legend></div><p>Hold forward + punch to lunge. Hold back + kick to sweep.</p><p>Use Astra at full charge or when your rival has 25 HP left. Press P to pause offline.</p><form method=dialog><button value=ok>Got it</button></form></dialog>
 <dialog id=profileBox><h2>YOUR NAME</h2><form method=dialog><input id=nickname maxlength=16 autocomplete=nickname aria-label="Player name" placeholder="Player name"><button id=save>Save</button></form></dialog>
 <dialog id=lobby><h2>FRIEND DUEL</h2><p>Host plays left · Guest plays right</p>
 <input id=player maxlength=16 placeholder="Your name" aria-label="Your name" autocomplete=nickname>
@@ -124,4 +185,4 @@ nav{bottom:max(3vh,env(safe-area-inset-bottom));align-items:flex-end;padding:0 m
 <label id=routeChoice style="display:block;font:13px S;padding:3px"><input type=checkbox id=onlyRelay style="width:auto;vertical-align:middle"> Relay only · skip direct connection</label><div id=actions><button id=host>Create room</button><input id=room maxlength=8 placeholder="Room code" autocomplete=off><button id=join>Join</button></div>
 <div id=share hidden><div id=code></div><input readonly id=linkText aria-label="Invite link"><br><button id=copy>Copy link</button> <a id=whats target=_blank rel="noopener noreferrer">WhatsApp ↗</a></div>
 <p id=status aria-live=polite></p><button id=close>Back</button></dialog>
-<template id=scenery>@@SUN@@|@@CITY@@</template><script>@@BUNDLE@@</script></body></html>
+<template id=track>@@PULSE@@</template><template id=sounds>@@IMPACT@@</template><template id=atlas>@@WORLDS@@</template><template id=scenery>@@SUN@@|@@CITY@@</template><script>@@BUNDLE@@</script></body></html>

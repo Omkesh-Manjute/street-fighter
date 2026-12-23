@@ -13,7 +13,7 @@ export function duel({
   onPing,
 }) {
   const id = crypto.randomUUID(),
-    prefix = "astra-live4-",
+    prefix = "astra-live5-",
     started = performance.now();
   let peer,
     dc,
@@ -65,9 +65,10 @@ export function duel({
     )
       return;
     if (other && other !== d.id) {
-      transmit(path, { busy: true });
+      if (!d.busy) transmit(path, { busy: true });
       return;
     }
+    if (d.busy && paired) return;
     if (d.busy) return onExit("This room is full.");
     if (d.bye) return onExit("Friend left the duel.");
     if (d.ping === undefined && d.pong === undefined && !d.frame) return;
@@ -150,6 +151,9 @@ export function duel({
   }
   function connect() {
     if (closed || !/^https?:$/.test(location.protocol)) return;
+    if (ws && ws.readyState < 2) return;
+    clearTimeout(retry);
+    relay.last = 0;
     const socket = (ws = new WebSocket(
       location.origin.replace(/^http/, "ws") + "/api/duel",
     ));
@@ -169,21 +173,35 @@ export function duel({
       }
       if (d.event === "pair") {
         relay.open = true;
+        relay.last = performance.now();
         ping(relay);
       }
-      if (d.event === "away") relay.open = false;
+      if (d.event === "away") {
+        relay.open = false;
+        // Guest needs to find the host again if its function instance changed.
+        if (!host && paired) socket.close();
+      }
       if (d.packet) handle(relay, d.packet);
     };
     socket.onclose = () => {
       if (closed || ws !== socket) return;
       relay.open = false;
-      if (++attempt <= 7)
+      attempt++;
+      if (paired || announced || attempt <= 7)
         retry = setTimeout(
           connect,
           Math.min(3600, attempt * 420) + Math.random() * 300,
         );
     };
   }
+  function restore() {
+    if (closed || document.hidden) return;
+    if (!ws || ws.readyState >= 2) connect();
+    ping(direct);
+    ping(relay);
+  }
+  addEventListener("online", restore);
+  document.addEventListener("visibilitychange", restore);
   const heartbeat = setInterval(() => {
     const now = performance.now();
     if (!paired && now - started > (host && announced ? 240000 : 24000))
@@ -192,8 +210,10 @@ export function duel({
           ? "Invite expired. Make a new room."
           : "Cannot connect. Check your invite or create a fresh room.",
       );
-    if (paired && now - otherSeen > 15000)
-      return onExit("Friend disconnected. Please start a new duel.");
+    // A short outage or OS backgrounding is not an explicit leave. Recycle
+    // half-open sockets, keeping the same player ID and sequence numbers.
+    if (paired && relay.open && now - relay.last > 5500 && ws?.readyState === 1)
+      ws.close();
     ping(direct);
     ping(relay);
     if (paired) {
@@ -215,6 +235,8 @@ export function duel({
       if (closed) return;
       for (const p of [direct, relay]) transmit(p, { bye: true });
       closed = true;
+      removeEventListener("online", restore);
+      document.removeEventListener("visibilitychange", restore);
       clearInterval(heartbeat);
       clearTimeout(retry);
       ws?.close();

@@ -4,6 +4,9 @@ let h = fs.readFileSync("page", "utf8");
 for (let [k, name] of Object.entries({
   BTYPE: "title.woff2",
   STYPE: "body.woff2",
+  "@@PULSE@@": "pulse.mp3",
+  "@@IMPACT@@": "impact.mp3",
+  "@@WORLDS@@": "worlds.webp",
   SCENE: "1.webp",
   "@@SUN@@": "0.webp",
   "@@CITY@@": "2.webp",

@@ -12,7 +12,7 @@ CC0 1.0: https://creativecommons.org/publicdomain/zero/1.0/
 Characters exported by Ara 3D Gen may be used in commercial and non-commercial
 projects without attribution.
 
-Astra Arena IV
+Astra Arena V
 Characters built with Ara 3D Gen (https://ara3dgen.com), game skeleton,
 original equipment combinations and materials. Web textures recompressed.
 Reference build https://github.com/gustavtk/3d-gen-TU/tree/3d78dcad462feeeb64db7fe667a7c34105a10a45
@@ -23,7 +23,9 @@ MotionBuilder BVH conversion by Bruce Hahne, cgspeed.com.
 https://github.com/una-dinosauria/cmu-mocap/blob/master/READMEFIRST.txt
 Clips 02_03 (running), 14_01 (boxing), 02_05 (strike), 75_16 (jump kick).
 Retargeted samples in moves.json use the source T-pose as a reference.
-Original backdrops generated for this project family.
+Original backdrops generated for this project family. The six new locations
+are packed in worlds.webp. Original instrumental music and game effects
+generated using Sound, encoded as pulse.mp3 and impact.mp3.
 MIT License
 
 Copyright (c) 2026 Josh Ola and Ara 3D Gen contributors

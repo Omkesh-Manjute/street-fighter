@@ -1,3 +1,4 @@
+import { mixer } from "./audio";
 import * as T from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
@@ -70,10 +71,11 @@ function light(col, k, x, y, z) {
   let l = new T.DirectionalLight(col, k);
   l.position.set(x, y, z);
   scene.add(l);
+  return l;
 }
 scene.add(new T.HemisphereLight(0xffeeff, 0xaaaaff, 1.04));
 light(0xffedd8, 1.85, 4, 6, 4);
-light(0x99dfff, 4.7, -2, 4, -4);
+const rim = light(0x99dfff, 5.4, -2, 4, -4);
 light(0xffc99b, 1.5, -5, 2, 1);
 const stage = g(scene);
 cyl(stage, 0x10131f, 0, -0.17, 0, 8, 0.34, 8, 80);
@@ -139,11 +141,21 @@ function batch(o) {
 }
 batch(stage);
 async function boot() {
-  let stageNo = 0,
+  let stageNo = -1,
     swap = 0;
   const names = ["VEER", "NIRA", "KAAL", "ZARA"],
     colors = ["#ff9636", "#43faff", "#e353ff", "#ff4653"],
-    stages = ["MOONFALL TEMPLE", "SUNSET COURT", "NEON DISTRICT"],
+    stages = [
+      "MOONFALL TEMPLE",
+      "AURORA FJORD",
+      "ECLIPSE FORGE",
+      "BLOSSOM PASS",
+      "STORM HARBOR",
+      "AMBER FORT",
+      "JADE FALLS",
+      "SUNSET COURT",
+      "NEON DISTRICT",
+    ],
     backdrops = ["", ...$("scenery").content.textContent.split("|")];
   const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v)),
     smooth = (x) => clamp(x) ** 2 * (3 - 2 * clamp(x)),
@@ -153,9 +165,22 @@ async function boot() {
       back: [0.76, 0.375, 24, 2.08],
       jump: [0.82, 0.39, 21, 2.44],
       nova: [0.85, 0.347, 38, 2.85],
+      lunge: [0.555, 0.24, 16, 1.86],
+      sweep: [0.645, 0.306, 19, 2.14],
+      evade: [0.48],
       hurt: [0.282],
       down: [1.12],
     };
+  const attacks = [
+    "slash",
+    "kick",
+    "back",
+    "jump",
+    "nova",
+    "evade",
+    "lunge",
+    "sweep",
+  ];
   const V = T.Vector3,
     Q = T.Quaternion,
     Y = new V(0, 1, 0),
@@ -177,6 +202,25 @@ async function boot() {
       if (o.isMesh) {
         o.frustumCulled = false;
         o.material.side = T.DoubleSide;
+        const mat = o.material;
+        if (mat.map)
+          mat.map.anisotropy = Math.min(4, R.capabilities.getMaxAnisotropy());
+        if (/Skin|Hair|Beard/.test(mat.name)) {
+          mat.roughness = 0.72;
+          mat.metalness = 0;
+        }
+        if (
+          /Arm guards|Buckle|Silver|Gold|Pauldron|Charms|Amulets/.test(mat.name)
+        ) {
+          mat.roughness = 0.33;
+          mat.metalness = 0.52;
+          if (/Arm guards/.test(mat.name))
+            mat.color.setHex(index === 0 ? 0xb98140 : 0xc04b30);
+        }
+        if (/Visor|Neon|Goggle lens|Gold|Charms/.test(mat.name)) {
+          mat.emissive.set(colors[index]);
+          mat.emissiveIntensity = 0.34;
+        }
         if (o.material.transparent) {
           o.material.depthWrite = false;
           o.material.alphaTest = 0.32;
@@ -238,7 +282,7 @@ async function boot() {
     if (
       !Number.isInteger(n) ||
       n < 0 ||
-      n > 2 ||
+      n >= stages.length ||
       !Number.isInteger(v) ||
       v < 0 ||
       v >= 12
@@ -246,11 +290,47 @@ async function boot() {
       return;
     if (n !== stageNo) {
       stageNo = n;
-      document.body.style.backgroundImage = n
-        ? "url(data:image/webp;base64," + backdrops[n] + ")"
-        : "";
+      const world = $("world");
+      world.hidden = n === 0 || n > 6;
+      if (!world.hidden) {
+        if (!world.style.backgroundImage)
+          world.style.backgroundImage =
+            "url(data:image/webp;base64," +
+            $("atlas").content.textContent +
+            ")";
+        world.style.backgroundPosition =
+          (n % 2 ? 0.22 : 99.78) +
+          "% " +
+          [0.26, 50, 99.74][Math.floor((n - 1) / 2)] +
+          "%";
+      }
+      document.body.style.backgroundImage =
+        n > 6 ? "url(data:image/webp;base64," + backdrops[n - 6] + ")" : "";
       $("arena").textContent = stages[n] + " ›";
-      mats[0x10131f].color.setHex([0x10131f, 0x301818, 0x18102f][n]);
+      const tint = [
+        0x99dfff, 0x71f6ff, 0xff6e23, 0xffb4dd, 0x62adff, 0xffbb61, 0x67ffd7,
+        0xff913f, 0xa389ff,
+      ][n];
+      mats[0x10131f].color.setHex(
+        [
+          0x10131f, 0x172c3e, 0x30100e, 0x2f1d2c, 0x101b28, 0x2e201a, 0x0e2524,
+          0x301818, 0x18102f,
+        ][n],
+      );
+      rim.color.setHex(tint);
+      mats[0x956744].color.setHex(tint).multiplyScalar(0.52);
+      flameMaterial.uniforms.tint.value.setHex(
+        [1, 4, 6, 8].includes(n) ? tint : 0xff5408,
+      );
+      dust.material.color.setHex(n === 1 ? 0xf1faff : tint);
+      dust.material.size = [1, 3].includes(n) ? 0.031 : 0.018;
+      dust.material.opacity = n === 4 ? 0.38 : 0.88;
+      document.body.dataset.arena = n;
+      if (!world.hidden)
+        world.animate(
+          [{ filter: "brightness(1.38)" }, { filter: "brightness(1)" }],
+          { duration: 440 },
+        );
     }
     if (swap === v && players[0].skin) return;
     swap = v;
@@ -269,7 +349,7 @@ async function boot() {
       $(i ? "p2" : "swap").textContent = names[f.id] + "  ›";
     });
   }
-  $("arena").onclick = () => select((stageNo + 1) % 3, swap);
+  $("arena").onclick = () => select((stageNo + 1) % stages.length, swap);
   function cycle(i) {
     let [a, b] = players.map((f) => f.id);
     if (i) {
@@ -302,7 +382,7 @@ async function boot() {
     let clip =
       action === "jump"
         ? mocap.kick
-        : action === "slash"
+        : action === "slash" || action === "lunge"
           ? f.alt
             ? mocap.jab
             : mocap.cross
@@ -322,15 +402,22 @@ async function boot() {
       running = walk * (1 - guard) * (1 - ko);
 
     let blend = clip ? smooth(u / 0.23) * smooth((1 - u) / 0.25) : 0;
-    const spin = action === "back",
-      lowKick = action === "kick",
+    const dodge = action === "evade" ? s(pi * u) : 0,
+      sweep = action === "sweep",
+      spin = action === "back",
+      lowKick = action === "kick" || sweep,
       strike = spin || lowKick;
     const lift = smooth(u / 0.34) * smooth((1 - u) / 0.36);
     const extension = smooth((u - 0.24) / 0.225) * smooth((0.8 - u) / 0.24);
     const turn = spin ? pi * (smooth(u / 0.39) + smooth((u - 0.57) / 0.43)) : 0;
     let lean = clip || strike ? s(u * pi) : 0;
     f.root.rotation.y = f.dir * (pi / 2 - (state === "menu" ? 0.37 : 0.14));
-    obj.rotation.set(-hit * 0.41 - ko * 1.51, turn, 0, "YXZ");
+    obj.rotation.set(
+      -hit * 0.41 - ko * 1.51 - dodge * 0.24,
+      turn + dodge * 0.42,
+      0,
+      "YXZ",
+    );
     obj.position.set(
       0,
       0,
@@ -357,13 +444,24 @@ async function boot() {
         base.slerp(planted, (1 - blend) * (1 - running * 0.76) * 0.94);
       }
       // Body-local +Z points toward the opponent before the pivot.
+      if (dodge || sweep) {
+        const bend = dodge || lift;
+        if (name === "LeftUpLeg" || (dodge && name === "RightUpLeg"))
+          base.slerp(raw.setFromAxisAngle(X, -0.83), bend);
+        if (name === "LeftLeg" || (dodge && name === "RightLeg"))
+          base.slerp(raw.setFromAxisAngle(X, 0.88), bend);
+      }
       if (strike) {
         if (name === "Hips") base.slerp(raw.identity(), lift * 0.83);
         if (name === "RightUpLeg")
           base.slerp(
             raw.setFromAxisAngle(
               X,
-              spin ? 0.25 + 1.5 * extension : -1.19 - 0.53 * extension,
+              spin
+                ? 0.25 + 1.5 * extension
+                : sweep
+                  ? -0.85 - 0.32 * extension
+                  : -1.19 - 0.53 * extension,
             ),
             lift,
           );
@@ -371,7 +469,11 @@ async function boot() {
           base.slerp(
             raw.setFromAxisAngle(
               X,
-              spin ? 1.34 + 0.52 * extension : 0.42 - 1.88 * extension,
+              spin
+                ? 1.34 + 0.52 * extension
+                : sweep
+                  ? 0.61 - 1.7 * extension
+                  : 0.42 - 1.88 * extension,
             ),
             lift,
           );
@@ -380,9 +482,9 @@ async function boot() {
             raw.setFromAxisAngle(X, spin ? 1.26 : 0.14 + extension * 0.18),
             lift,
           );
-        if (name === "LeftUpLeg")
+        if (!sweep && name === "LeftUpLeg")
           base.slerp(raw.setFromAxisAngle(X, -0.21), lift * 0.92);
-        if (name === "LeftLeg")
+        if (!sweep && name === "LeftLeg")
           base.slerp(raw.setFromAxisAngle(X, 0.23), lift * 0.94);
       }
       world.copy(base).multiply(bind);
@@ -399,7 +501,9 @@ async function boot() {
           tmp.setFromAxisAngle(
             X,
             (spin ? 0.83 : lowKick ? -0.29 : 0) * lift +
-              guard * 0.32 -
+              guard * 0.32 +
+              dodge * 0.22 +
+              (action === "lunge" ? 0.19 * blend : 0) -
               hit * 0.4 +
               0.03 * s(time * 3),
           ),
@@ -438,36 +542,22 @@ async function boot() {
     shake = 0,
     mode = 0,
     keys = new Set(),
-    audio,
+    audio = mixer(),
     buffer = "",
     ttl = 0,
     wait = 0,
     ai = 0,
     intent = 0;
-  function sound(hz, d) {
-    if (!audio) return;
-    let o = audio.createOscillator(),
-      v = audio.createGain(),
-      t = audio.currentTime;
-    o.type = "triangle";
-    o.frequency.value = hz;
-    o.frequency.exponentialRampToValueAtTime(36, t + d);
-    v.gain.value = 0.36;
-    v.gain.exponentialRampToValueAtTime(0.001, t + d);
-    o.connect(v).connect(audio.destination);
-    o.start();
-    o.stop(t + d);
-  }
   // Thin camera-facing flame sheets, with independent noise for each brazier.
   const heatClock = { value: 0 };
   const flameMaterial = new T.ShaderMaterial({
-    uniforms: { t: heatClock },
+    uniforms: { t: heatClock, tint: { value: new T.Color(0xff5408) } },
     transparent: true,
     depthWrite: false,
     blending: T.AdditiveBlending,
     vertexShader: `varying vec2 q;varying float seed;
  void main(){q=uv;seed=modelMatrix[3].x*11.;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
-    fragmentShader: `varying vec2 q;varying float seed;uniform float t;
+    fragmentShader: `varying vec2 q;varying float seed;uniform float t; uniform vec3 tint;
  float hash(vec2 v){return fract(sin(dot(v,vec2(127.1,311.7)))*43758.54);}
  float noise(vec2 p){
  vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
@@ -479,8 +569,8 @@ async function boot() {
  float k=noise(vec2(10.*x+seed,y*5.-t*4.));
  float d=abs(x)*3.35+y*1.22+.53*(k-.48)+.11*sin(t*8.+seed);
  float a=(1.-smoothstep(.41,1.,d))*smoothstep(0.,.08,y)*(1.-smoothstep(.66,1.,y));
- vec3 hot=mix(vec3(1.,.14,.01),vec3(1.,.94,.46),1.-smoothstep(.15,.65,d));
- gl_FragColor=vec4(hot,a)+vec4(1.,.28,.03,.12)*.48*max(0.,1.-length(vec2(x*2.,y*1.3)));
+ vec3 hot=mix(tint,vec3(1.,.94,.68),1.-smoothstep(.15,.65,d));
+ gl_FragColor=vec4(hot,a)+vec4(tint,.12)*.48*max(0.,1.-length(vec2(x*2.,y*1.3)));
  }`,
   });
   for (let x of [-6, -4, -2, 2, 4, 6]) {
@@ -527,28 +617,53 @@ async function boot() {
   );
   scene.add(dust);
   function impact(f, e) {
+    const striker = players[f.slot],
+      defender = players[e.slot];
+    defender.combo = 0;
+    striker.combo = e.block
+      ? 0
+      : clock - striker.contact < 1.14
+        ? striker.combo + 1
+        : 1;
+    striker.contact = clock;
+    if (striker.combo >= 2) {
+      const el = $("combo" + f.slot);
+      el.textContent = striker.combo + " HITS";
+      el.getAnimations().forEach((a) => a.cancel());
+      el.animate(
+        [
+          { opacity: 0, transform: "scale(1.45)" },
+          { opacity: 1, transform: "scale(1)", offset: 0.12 },
+          { opacity: 1, offset: 0.7 },
+          { opacity: 0 },
+        ],
+        { duration: 940 },
+      );
+    }
     let final = e.hp === 0,
       superhit = final || f.action === "nova";
     let x = e.x + e.dir * 0.22,
       y =
-        f.action === "kick"
-          ? 1.12
-          : f.action === "back"
-            ? 1.44
-            : f.action === "jump"
-              ? 1.73
-              : 1.96;
+        f.action === "sweep"
+          ? 0.54
+          : f.action === "kick"
+            ? 1.12
+            : f.action === "back"
+              ? 1.44
+              : f.action === "jump"
+                ? 1.73
+                : 1.96;
     pulse = superhit ? 1 : 0.55;
     flare.color.set(e.block ? "#e4eeff" : f.glow);
     flare.position.set(x, y, 0.61);
     wave.position.set(x, y, 0.42);
     wave.material.color.copy(flare.color);
     burst(x, y, e.block ? "#ffffff" : f.glow, superhit ? 58 : e.block ? 7 : 20);
-    sound(superhit ? 122 : e.block ? 600 : 188, superhit ? 0.57 : 0.22);
+    audio.hit(f.action, e.block, final, x);
     if (superhit) {
       cut = final ? 1 : 0.49;
-      sound(78, 0.48);
-      $("special").textContent = signature[f.id];
+
+      $("special").textContent = f.action === "nova" ? signature[f.id] : "K.O.";
       $("special").style.color = f.glow;
     }
   }
@@ -559,6 +674,16 @@ async function boot() {
     wave.visible = pulse > 0.02;
     wave.scale.setScalar((cut ? 1.9 : 0.68) * (1 - pulse));
     wave.material.opacity = pulse * 0.86;
+    const weather = [1, 2, 3, 4].includes(stageNo);
+    if (weather) {
+      const pos = motes.attributes.position;
+      const speed = stageNo === 4 ? -6 : stageNo === 2 ? 1.25 : -0.62;
+      for (let i = 0; i < pos.count; i++) {
+        const y = pos.getY(i) + speed * dt * (0.7 + (i % 8) * 0.08);
+        pos.setY(i, y < -2 ? 5 : y > 5 ? -2 : y);
+      }
+      pos.needsUpdate = true;
+    }
     dust.position.y = 0.32 * s(clock * 0.78);
     dust.position.x = 0.66 * s(clock * 0.47);
     $("special").style.opacity = clamp(cut * 5);
@@ -617,7 +742,7 @@ async function boot() {
     sequence = 0,
     remoteSeq = 0,
     previous = 0;
-  const attrs = "x hp power action age walk guard wins alt".split(" ");
+  const attrs = "x hp power action age walk guard wins alt block".split(" ");
   function say(v) {
     $("status").textContent = v;
   }
@@ -631,6 +756,7 @@ async function boot() {
   }
   function restart() {
     gameId++;
+    select((stageNo + 1) % stages.length, swap);
     resetVotes();
     remote.clear();
     players.forEach((f) => {
@@ -639,10 +765,17 @@ async function boot() {
     });
     round = 1;
     reset();
-    sound(480, 0.35);
+
     if (side === "host") snap();
   }
   function showResult() {
+    if ($("result").hidden)
+      audio.play(
+        "round",
+        1,
+        players[side === "guest" ? 1 : 0].wins === 2 ? 1.28 : 0.74,
+      );
+    $("match").textContent = "MATCH " + gameId + " COMPLETE";
     keys.clear();
     $("result").hidden = false;
     document.body.classList.add("finished");
@@ -674,7 +807,7 @@ async function boot() {
     $("again").disabled = myVote;
   }
   function vote() {
-    if (state !== "result" || myVote) return;
+    if (stalled || state !== "result" || myVote) return;
     if (!side) return restart();
     myVote = true;
     if (side === "host" && theirVote) return restart();
@@ -683,11 +816,22 @@ async function boot() {
     else input();
   }
   $("again").onclick = vote;
-  $("exit").onclick = () => leave();
+  function askExit() {
+    if (!side) return leave();
+    keys.clear();
+    if (!$("leaveBox").open) $("leaveBox").showModal();
+  }
+  $("exit").onclick = askExit;
+  $("stay").onclick = () => $("leaveBox").close();
+  $("confirmLeave").onclick = () => leave();
+  $("quit").onclick = askExit;
   function send(data) {
-    session?.send({ ...data, name: me, gameId, vote: myVote });
+    session?.send({ ...data, build: 5, name: me, gameId, vote: myVote });
   }
   function leave(reason = "") {
+    $("leaveBox").close();
+    $("recover").hidden = true;
+    stalled = false;
     keys.clear();
     gameId = 1;
     resetVotes();
@@ -714,6 +858,7 @@ async function boot() {
     send({
       keys: [...keys].filter((k) => ["a", "d", "l"].includes(k)),
       sequence,
+      round,
       buffer,
     });
   }
@@ -732,6 +877,10 @@ async function boot() {
   }
   function data(d) {
     if (!d || typeof d !== "object") return;
+    if (d.build !== 5)
+      return leave(
+        "Version mismatch. Both players should refresh the game and use a new invite.",
+      );
     seen = performance.now();
     rival = cleanName(d.name);
     if (side === "host") {
@@ -745,11 +894,9 @@ async function boot() {
         }
         return;
       }
+      if (d.round !== round || state !== "fight") return;
       remote = new Set(d.keys.slice(0, 3));
-      if (
-        d.sequence > remoteSeq &&
-        ["slash", "kick", "back", "jump", "nova"].includes(d.buffer)
-      ) {
+      if (d.sequence > remoteSeq && attacks.includes(d.buffer)) {
         pending = d.buffer;
         remoteSeq = d.sequence;
         previous = clock;
@@ -768,7 +915,7 @@ async function boot() {
         !d.p.every(
           (v) =>
             Array.isArray(v) &&
-            v.length === 9 &&
+            v.length === attrs.length &&
             typeof v[3] === "string" &&
             (!v[3] || Object.hasOwn(moves, v[3])) &&
             [0, 1, 2, 4, 5, 6, 7].every((i) => Number.isFinite(v[i])) &&
@@ -778,6 +925,17 @@ async function boot() {
         )
       )
         return;
+      if (d.gameId === gameId && d.round > round) {
+        keys.clear();
+        steer(0);
+        buffer = "";
+        ttl = 0;
+        players.forEach((f) => {
+          f.combo = 0;
+          f.contact = -12;
+        });
+        audio.play("round");
+      }
       if (d.gameId > gameId) {
         gameId = d.gameId;
         resetVotes();
@@ -794,21 +952,21 @@ async function boot() {
           v = d.p[i];
         if (
           !Array.isArray(v) ||
-          v.length !== 9 ||
+          v.length !== attrs.length ||
           (v[3] && !Object.hasOwn(moves, v[3]))
         )
           return;
-        if (f.hp > v[1]) {
+        if (f.hp > v[1] && d.round === round) {
           impact(
             { ...players[1 - i], action: d.p[1 - i][3] },
-            { ...f, hp: v[1] },
+            { ...f, hp: v[1], block: v[9] === true },
           );
         }
         if (
-          f.action !== v[3] &&
-          ["kick", "back", "jump", "slash", "nova"].includes(v[3])
+          (f.action !== v[3] || f.age - v[4] > 0.18) &&
+          attacks.includes(v[3])
         )
-          sound(150, 0.12);
+          audio.swing(v[3], f.x);
         attrs.forEach((k, j) => {
           if (k === "x") f.target = v[j];
           else f[k] = v[j];
@@ -897,8 +1055,7 @@ async function boot() {
     if (!/^[A-Z2-9]{8}$/.test(code))
       return say("Enter the eight-character code.");
     setName($("player").value);
-    audio ??= new AudioContext();
-    audio.resume();
+
     $("player").disabled = true;
     $("actions").hidden = true;
     say("Connecting…");
@@ -971,10 +1128,19 @@ async function boot() {
     clearInvite();
     leave();
   };
+  let stalled = false;
   function network(now) {
     if (!side) return;
-    if (now - seen > 15000)
-      return leave("Connection lost. Start a fresh duel.");
+    const disconnected = now - seen > 2100;
+    if (disconnected !== stalled) {
+      stalled = disconnected;
+      $("recover").hidden = !stalled;
+      keys.clear();
+      remote.clear();
+      ttl = 0;
+      buffer = pending = "";
+      steer(0);
+    }
     if (now - sendAt > (state === "result" ? 220 : side === "host" ? 24 : 55)) {
       sendAt = now;
       if (side === "host") snap();
@@ -984,10 +1150,18 @@ async function boot() {
   function reset(menu = false) {
     cut = pulse = 0;
     pending = "";
+    if (!menu) audio.play("round", 0.92, 1);
+    remote.clear();
     $("pause").textContent = "Ⅱ";
     for (let f of players)
       Object.assign(f, {
+        combo: 0,
+        contact: -12,
         lastStrike: -12,
+        dodgeAt: -12,
+        nextFoot: 0,
+        prevX: null,
+        stride: 0,
         alt: false,
         x: -f.dir * (menu ? 1.38 : 1.54),
         hp: 100,
@@ -1004,36 +1178,41 @@ async function boot() {
     buffer = "";
     wait = 0;
     keys.clear();
+    steer(0);
     state = menu ? "menu" : "fight";
     document.body.className = state;
     $("msg").hidden = true;
+    for (let n = 0; n < 2; n++)
+      $("combo" + n)
+        .getAnimations()
+        .forEach((a) => a.cancel());
     hud();
   }
   function start() {
     if (state !== "menu") return;
     gameId = 1;
     resetVotes();
-    audio ??= new AudioContext();
-    audio.resume();
+
     round = 1;
     players.forEach((f) => (f.wins = 0));
     reset();
-    sound(480, 0.4);
   }
   function attack(f, a) {
     if (
       f.action ||
       f.block ||
+      (a === "evade" && clock - f.dodgeAt < 1.1) ||
       (a === "nova" && f.power < 100 && players[1 - f.slot].hp > 25)
     )
       return;
     if (a === "nova") f.power = 0;
+    if (a === "evade") f.dodgeAt = clock;
     f.alt = a === "slash" && clock - (f.lastStrike ?? -10) < 0.89 && !f.alt;
     f.lastStrike = clock;
     f.action = a;
     f.age = 0;
     f.hit = false;
-    sound(a === "nova" ? 290 : 130, 0.13);
+    audio.swing(a, f.x);
   }
   function step(dt) {
     seconds = Math.max(0, seconds - dt);
@@ -1045,8 +1224,7 @@ async function boot() {
       intent = Math.random();
     }
     for (let f of players) {
-      let enemy = f === q ? p : q,
-        bot = f === q && !side,
+      let bot = f === q && !side,
         controls = f === q ? remote : keys,
         d = bot
           ? dist > 1.52
@@ -1056,6 +1234,17 @@ async function boot() {
               : 0
           : (Number(controls.has("d")) - Number(controls.has("a"))) * f.dir;
       if (f.action && (f.age += dt) >= moves[f.action][0]) f.action = "";
+      if (
+        bot &&
+        !f.action &&
+        intent < 0.11 &&
+        dist < 1.8 &&
+        p.action &&
+        p.age < 0.16
+      )
+        attack(f, "evade");
+      if (bot && !f.action && intent > 0.19 && intent < 0.27 && dist < 2.32)
+        attack(f, dist > 1.72 ? "lunge" : "sweep");
       f.block =
         !f.action && (bot ? dist < 2.6 && intent > 0.74 : controls.has("l"));
       if (
@@ -1099,6 +1288,14 @@ async function boot() {
         -3.48,
         3.48,
       );
+      if (f.action === "evade" && f.age < 0.34)
+        f.x = clamp(
+          f.x - f.dir * dt * 4.1 * s((pi * f.age) / 0.34),
+          -3.48,
+          3.48,
+        );
+      if (f.action === "lunge" && f.age < 0.24 && dist > 1.38)
+        f.x += f.dir * dt * 2.65;
       if (f.action === "jump" && f.age > 0.13 && f.age < 0.39 && dist > 1.42)
         f.x += f.dir * dt * 2.5;
       if (f.action === "nova" && f.age < 0.29 && dist > 1.35)
@@ -1116,13 +1313,21 @@ async function boot() {
         m = moves[f.action];
       if (!m || f.hit || !(f.age >= m[1])) continue;
       f.hit = true;
-      if (q.x - p.x > m[3]) continue;
+      if (
+        q.x - p.x > m[3] ||
+        (e.action === "evade" && e.age > 0.045 && e.age < 0.285) ||
+        (f.action === "sweep" &&
+          e.action === "jump" &&
+          e.age > 0.12 &&
+          e.age < 0.62)
+      )
+        continue;
       let dmg = e.block
         ? 2
         : m[2] +
           (f.action === "slash" && f.id === 2
             ? 2
-            : ["kick", "jump", "back"].includes(f.action) && f.id === 3
+            : ["kick", "jump", "back", "sweep"].includes(f.action) && f.id === 3
               ? 3
               : 0);
       e.hp = Math.max(0, e.hp - dmg);
@@ -1175,6 +1380,7 @@ async function boot() {
       $("w" + i).textContent = "◆".repeat(f.wins || 0);
     }
     $("time").textContent = Math.ceil(seconds);
+    $("time").classList.toggle("urgent", seconds <= 10);
     $("round").textContent = "ROUND " + round;
     $("nova").classList.toggle(
       "ready",
@@ -1183,10 +1389,11 @@ async function boot() {
     );
   }
   function press(k) {
-    if ($("lobby").open || $("profileBox").open || $("loader")) return;
+    if (document.querySelector("dialog[open]") || $("loader") || stalled)
+      return;
     if (side && k === "p") return;
     if (k === "escape") {
-      leave();
+      askExit();
       return;
     }
     if (
@@ -1207,12 +1414,21 @@ async function boot() {
     }
     if (
       state !== "fight" ||
-      !["a", "d", "l", "i", "j", "k", "u", "o"].includes(k)
+      !["a", "d", "l", "i", "j", "k", "u", "o", "h"].includes(k)
     )
       return;
     keys.add(k);
-    if ("jkiuo".includes(k)) {
-      buffer = { j: "slash", k: "kick", i: "nova", u: "back", o: "jump" }[k];
+    if ("jkiuoh".includes(k)) {
+      const forward = side === "guest" ? "a" : "d";
+      const backward = side === "guest" ? "d" : "a";
+      buffer = {
+        h: "evade",
+        j: keys.has(forward) ? "lunge" : "slash",
+        k: keys.has(backward) ? "sweep" : "kick",
+        i: "nova",
+        u: "back",
+        o: "jump",
+      }[k];
       ttl = 0.21;
       sequence++;
     }
@@ -1223,10 +1439,13 @@ async function boot() {
   };
   onkeyup = (e) => {
     keys.delete(e.key.toLowerCase());
-    if (side === "guest") input();
+    if (side === "guest" && ["a", "d", "l"].includes(e.key.toLowerCase()))
+      input();
   };
   onblur = () => {
     keys.clear();
+    drag = null;
+    steer(0);
     if (side === "guest") input();
     if (state === "fight") press("p");
   };
@@ -1289,6 +1508,7 @@ async function boot() {
         3: "i",
         4: "u",
         5: "o",
+        6: "h",
         9: "p",
         14: "a",
         15: "d",
@@ -1300,24 +1520,52 @@ async function boot() {
     for (const k of lastPad) if (!held.has(k)) keys.delete(k);
     for (const k of held)
       if (!lastPad.has(k)) {
-        if (state === "result" && k === "j") vote();
+        if (state === "result" && k === "j" && !stalled && !$("leaveBox").open)
+          vote();
         else press(k);
       }
     lastPad = held;
   }
+  $("help").onclick = () => $("guide").showModal();
+  $("volume").onclick = () => {
+    const pause = !side && state === "fight";
+    if (pause) press("p");
+    $("settings").onclose = () => {
+      if (pause && state === "pause") press("p");
+    };
+    $("settings").showModal();
+  };
+  const legend = $("legend");
+  legend.innerHTML = "<div>Move <kbd>A / D</kbd></div>";
+  for (const btn of document.querySelectorAll("[data-k]")) {
+    const item = document.createElement("div");
+    item.style.setProperty(
+      "--key",
+      getComputedStyle(btn).getPropertyValue("--key"),
+    );
+    item.append(
+      btn.firstElementChild.cloneNode(true),
+      btn.getAttribute("aria-label"),
+    );
+    const shortcut = document.createElement("kbd");
+    shortcut.textContent = btn.dataset.k.toUpperCase();
+    item.append(shortcut);
+    legend.append(item);
+  }
   $("play").onclick = start;
   $("pause").onclick = () => press("p");
-  $("back").onclick = () => leave();
+  $("back").onclick = askExit;
   for (let i = 0; i < 4; i++) {
     await loadFighter(i);
     $("progress").textContent = names[i] + "  /  " + (i + 1) + " OF 4";
   }
-  select(0, 0);
+  select(1, 0);
   $("loader").remove();
   let slow = 0,
     last = performance.now(),
     acc = 0,
     viewX = 0,
+    airCam = 0,
     viewZ = Math.max(4.85, 6.32 / cam.aspect) / 0.48;
   reset(true);
   if (invite) showLobby();
@@ -1344,7 +1592,8 @@ async function boot() {
     for (let button of padButtons)
       button.classList.toggle("active", keys.has(button.dataset.k));
     heatClock.value = clock;
-    if (state !== "pause") {
+    audio.state(stalled ? "pause" : state);
+    if (state !== "pause" && !stalled) {
       if (side === "guest") {
         clock += dt;
         for (let f of players) {
@@ -1386,11 +1635,17 @@ async function boot() {
       for (let f of players) {
         let u = f.action ? clamp(f.age / moves[f.action][0]) : 0;
         f.root.position.x = f.shadow.position.x = f.x;
+        if (f.walk > 0.64 && clock >= f.nextFoot && state === "fight") {
+          audio.play("step", 0.27, 0.74 + Math.random() * 0.15, f.x);
+          f.nextFoot = clock + 0.235;
+        }
         pose(f, clock, f.action, u, f.walk, f.guard, dt);
         let t = f.trail;
         t.visible =
-          ["nova", "back", "jump"].includes(f.action) && u > 0.24 && u < 0.65;
-        t.position.set(f.x, 1.27, 0.65);
+          ["nova", "back", "jump", "sweep"].includes(f.action) &&
+          u > 0.24 &&
+          u < 0.65;
+        t.position.set(f.x, f.action === "sweep" ? 0.55 : 1.27, 0.65);
         t.scale.set(f.dir * (f.action === "nova" ? 1.7 : 1.23), 1, 1);
         t.rotation.z = f.dir * (0.88 - u * 2.3) * (f.alt ? -1 : 1);
         t.material.opacity = 0.78 * s(((u - 0.24) / 0.41) * pi);
@@ -1410,9 +1665,12 @@ async function boot() {
     let menu = state === "menu",
       mid = (players[0].x + players[1].x) * 0.5,
       span = players[1].x - players[0].x;
-    let h = Math.max(menu ? 4.47 : 4.62, (span + 3.2) / cam.aspect),
+    let h = Math.max(menu ? 4.39 : 4.41, (span + 3.2) / cam.aspect),
       z = h / 0.48;
-    z *= 1 - 0.19 * cut;
+    const airborne = players.some((f) => f.action === "jump" && f.age < 0.63);
+    airCam +=
+      ((airborne ? 1 : 0) - airCam) * (1 - Math.exp(-dt * (airborne ? 13 : 8)));
+    z *= 1 - 0.155 * cut + 0.072 * airCam;
     viewX += (mid - viewX) * (1 - Math.exp(-dt * 13));
     viewZ += (z - viewZ) * (1 - Math.exp(-dt * 11));
     z = viewZ;
@@ -1422,7 +1680,7 @@ async function boot() {
       1.26 + z * 0.132,
       z,
     );
-    cam.lookAt(mid, menu ? 1.21 : 1.17 + 0.21 * cut, 0);
+    cam.lookAt(mid, menu ? 1.28 : 1.17 + 0.21 * cut + 0.31 * airCam, 0);
     R.render(scene, cam);
     requestAnimationFrame(frame);
   }
