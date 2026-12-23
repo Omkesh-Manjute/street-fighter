@@ -1,5 +1,8 @@
 // Two seats per private invite. No game history, accounts or chat stored.
 const rooms = new Map();
+// A reconnecting tab can supersede its own half-open socket. This value
+// is never included in a forwarded game frame or the invitation URL.
+const seats = new WeakMap();
 export function attach(ws) {
   let room,
     seat,
@@ -44,11 +47,18 @@ export function attach(ws) {
       code = d.code;
       seat = d.seat;
       const found = rooms.get(code);
-      if (found?.[seat]) return ws.close(4003);
+      const key =
+        typeof d.seatKey === "string" && /^[a-f0-9-]{36}$/.test(d.seatKey)
+          ? d.seatKey
+          : null;
+      const old = found?.[seat];
+      if (old && (!key || seats.get(old) !== key)) return ws.close(4003);
       if (!found && seat === 1) return ws.close(4004);
       if (!found && rooms.size >= 512) return ws.close(4005);
       room = found || [null, null];
       room[seat] = ws;
+      if (key) seats.set(ws, key);
+      if (old) old.close(4006);
       rooms.set(code, room);
       clearTimeout(timeout);
       send(ws, { event: "ready", region: process.env.VERCEL_REGION });

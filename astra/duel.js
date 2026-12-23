@@ -13,6 +13,7 @@ export function duel({
   onPing,
 }) {
   const id = crypto.randomUUID(),
+    seatKey = crypto.randomUUID(),
     prefix = "astra-live5-",
     started = performance.now();
   let peer,
@@ -26,7 +27,8 @@ export function duel({
     announced = false,
     attempt = 0,
     retry,
-    otherSeen = 0;
+    otherSeen = 0,
+    lastDial = 0;
   const direct = { name: "Direct", rtt: 0, last: 0 },
     relay = { name: "Relay", rtt: 0, last: 0 };
   function announce() {
@@ -149,16 +151,30 @@ export function duel({
       });
     } catch {}
   }
+  // A broken connection can stay in CLOSING until TCP times out. Retire
+  // it immediately and ignore all its late events, including onclose.
+  function redial() {
+    if (closed) return;
+    const old = ws;
+    ws = null;
+    relay.open = false;
+    if (old && old.readyState < 2) old.close();
+    connect();
+  }
   function connect() {
     if (closed || !/^https?:$/.test(location.protocol)) return;
     if (ws && ws.readyState < 2) return;
     clearTimeout(retry);
+    lastDial = performance.now();
     relay.last = 0;
+    relay.open = false;
     const socket = (ws = new WebSocket(
       location.origin.replace(/^http/, "ws") + "/api/duel",
     ));
-    socket.onopen = () =>
-      socket.send(JSON.stringify({ seat: host ? 0 : 1, code }));
+    socket.onopen = () => {
+      if (closed || ws !== socket) return socket.close();
+      socket.send(JSON.stringify({ seat: host ? 0 : 1, code, seatKey }));
+    };
     socket.onmessage = (e) => {
       if (closed || socket !== ws) return;
       let d;
@@ -179,24 +195,31 @@ export function duel({
       if (d.event === "away") {
         relay.open = false;
         // Guest needs to find the host again if its function instance changed.
-        if (!host && paired) socket.close();
+        lastDial = performance.now();
+        if (!host && paired) redial();
       }
       if (d.packet) handle(relay, d.packet);
     };
     socket.onclose = () => {
       if (closed || ws !== socket) return;
+      ws = null;
       relay.open = false;
       attempt++;
       if (paired || announced || attempt <= 7)
         retry = setTimeout(
           connect,
-          Math.min(3600, attempt * 420) + Math.random() * 300,
+          Math.min(paired ? 2100 : 3600, attempt * 420) + Math.random() * 300,
         );
     };
   }
   function restore() {
     if (closed || document.hidden) return;
-    if (!ws || ws.readyState >= 2) connect();
+    if (
+      !ws ||
+      ws.readyState >= 2 ||
+      (paired && performance.now() - otherSeen > 2400)
+    )
+      redial();
     ping(direct);
     ping(relay);
   }
@@ -212,8 +235,12 @@ export function duel({
       );
     // A short outage or OS backgrounding is not an explicit leave. Recycle
     // half-open sockets, keeping the same player ID and sequence numbers.
-    if (paired && relay.open && now - relay.last > 5500 && ws?.readyState === 1)
-      ws.close();
+    if (paired && ws) {
+      const expired = relay.open
+        ? now - relay.last > 4200
+        : now - lastDial > (host ? 9200 : 5200);
+      if (expired && navigator.onLine !== false) redial();
+    }
     ping(direct);
     ping(relay);
     if (paired) {
@@ -228,6 +255,7 @@ export function duel({
   connect();
   if (!relayOnly) startDirect();
   return {
+    reconnect: redial,
     send(frame) {
       if (paired) transmit(route(), { frame, n: ++serial });
     },

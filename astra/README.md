@@ -19,7 +19,7 @@ The four finishers share a captured strike animation with individual names and e
 
 ## Friend rooms
 
-Open /astra.html on both devices. Choose a display name and Play Friend, then Create room. Copy the private URL or use WhatsApp. The guest opens the URL, enters a name and taps Join duel. Manual codes still work. The host selects the arena and both fighters. The host is on the left. Return to the game immediately after sharing, and keep both windows active. Unused invites expire after four minutes. Press Rematch after a match. The opponent accepts or leaves. A new match resets the score and health in the current room. Either player can request a rematch. If game updates stop for about two seconds, the game waits for reconnection. Keep both pages open. Closing or refreshing a tab loses its player session. Choose Leave duel to exit manually if the other player cannot reconnect. Older versions cannot join.
+Open /astra.html on both devices. Choose a display name and Play Friend, then Create room. Copy the private URL or use WhatsApp. The guest opens the URL, enters a name and taps Join duel. Manual codes still work. The host selects the arena and both fighters. The host is on the left. Return to the game immediately after sharing, and keep both windows active. Unused invites expire after four minutes. Press Rematch after a match. The opponent accepts or leaves. A new match resets the score and health in the current room. Either player can request a rematch. If game updates stop for about two seconds, the game waits for reconnection. Keep both pages open. Retry now forces a fresh relay connection using the same tab’s seat key. Closing or refreshing a tab loses its player session. Choose Leave duel to exit manually if the other player cannot reconnect. Older versions cannot join.
 
 The invite code is in the URL fragment. Your display name stays in browser storage and is sent to your opponent. Share only with trusted friends. Direct WebRTC can expose network addresses to a peer. PeerJS provides public signaling, Google and Cloudflare provide STUN. The host simulates combat and checks inputs. Ping is a smoothed round trip measured in the game, including processing time. The quickest healthy route is preferred with a small bias toward direct links. Select Relay only before creating a link to skip direct WebRTC. A same-origin WSS relay at /api/duel is available for the hosted game. Standalone file mode only supports direct WebRTC.
 
@@ -29,7 +29,9 @@ Relay requires Vercel Fluid compute, Node and WebSocket upgrades. The server lim
 
 From this directory with Node 22 or later run npm ci then npm run build. The resulting ../public/astra.html includes all assets and dependencies. The four art/*.gz files are gzip-compressed GLB containers for the browser loader with WebP textures. See NOTICE.txt for asset provenance. Asset credits and library licenses are also embedded in the HTML.
 
-## Browser regression
+## Relay and browser tests
+
+Run `node --test room.test.mjs` in astra to check active seat replacement and isolation.
 
 With Chrome installed, run the following from astra. The optional Playwright dependency is only used by this test. Substitute a deployment URL you control for the example.
 

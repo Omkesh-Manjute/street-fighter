@@ -83,8 +83,21 @@ async function run(browser) {
       console.log("Room and timer survived network loss");
     }
     if (match === 3) {
-      await host.evaluate(() => window.testSocket.close());
-      await host.waitForFunction(() => window.testSocket?.readyState === 1);
+      // Simulate a half-open socket. Even close() produces no local event.
+      await host.evaluate(() => {
+        const stale = (window.stale = window.testSocket);
+        stale.onmessage = null;
+        stale.send = stale.close = () => {};
+      });
+      await host.locator("#recover").waitFor();
+      await host.waitForFunction(
+        () =>
+          window.testSocket !== window.stale &&
+          window.testSocket?.readyState === 1,
+      );
+      for (const p of [host, guest])
+        await p.locator("#recover").waitFor({ state: "hidden" });
+      console.log("Half-open host connection replaced");
     }
     // Use normal inputs, no clock or health manipulation.
     for (

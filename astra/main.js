@@ -825,6 +825,14 @@ async function boot() {
   $("stay").onclick = () => $("leaveBox").close();
   $("confirmLeave").onclick = () => leave();
   $("quit").onclick = askExit;
+  $("retry").onclick = () => {
+    if (!stalled) return;
+    session?.reconnect();
+    $("retry").disabled = true;
+    setTimeout(() => {
+      $("retry").disabled = false;
+    }, 2200);
+  };
   function send(data) {
     session?.send({ ...data, build: 5, name: me, gameId, vote: myVote });
   }
