@@ -1,3 +1,4 @@
+import { celebration } from "./victory.mjs";
 import { command, airCombo } from "./controls.mjs";
 import { roster, fixture, resultOf, plan, pair, decode } from "./circuit.mjs";
 import { mixer } from "./audio";
@@ -289,6 +290,22 @@ async function boot() {
     }
     for (const l of links)
       l.parentLink = links.find((x) => x.name === l.parent);
+    for (const link of links) {
+      if (!/Arm$|Hand$/.test(link.name)) continue;
+      const left = link.name.startsWith("Left");
+      const end =
+        bones[
+          (left ? "Left" : "Right") +
+            (link.name.endsWith("ForeArm") ? "Hand" : "ForeArm")
+        ];
+      const from = link.name.endsWith("Hand") ? end : link.b;
+      const to = link.name.endsWith("Hand") ? link.b : end;
+      link.axis = to
+        .getWorldPosition(new V())
+        .sub(from.getWorldPosition(new V()))
+        .normalize();
+      link.sign = left ? 1 : -1;
+    }
     // Each palm has a different rest orientation. Derive flexion axes before posing.
     for (const side of ["LeftHand", "RightHand"]) {
       if (!["Index1", "Pinky1", "Thumb3"].every((k) => bones[side + k]))
@@ -444,6 +461,10 @@ async function boot() {
   }
   function pose(f, time, action, u, walk, guard, dt) {
     let { obj, bones, links, size } = f.skin;
+    const win =
+      state === "end" && f.wins === 2
+        ? celebration(f.id, time - victoryAt)
+        : null;
     let clip =
       action === "jump"
         ? mocap.kick
@@ -482,6 +503,7 @@ async function boot() {
 
     let lean = clip || strike ? s(u * pi) : 0;
     f.root.rotation.y = f.dir * (pi / 2 - (state === "menu" ? 0.37 : 0.14));
+    if (win) f.root.rotation.y += f.dir * (win.twist - win.turn * 1.3);
     obj.rotation.set(-dodge * 0.24, dodge * 0.42, 0, "YXZ");
     obj.position.set(
       0,
@@ -541,6 +563,38 @@ async function boot() {
         if (name === "RightFoot" || name === "RightToeBase")
           base.slerp(raw.setFromAxisAngle(X, 0.14 + extension * 0.18), lift);
       }
+      if (win) {
+        if (l.axis) {
+          const high = l.sign > 0 ? win.left : win.right;
+          const arm = name === "LeftArm" || name === "RightArm";
+          const goal = W.set(
+            l.sign * (arm ? win.spread : 0.13),
+            1,
+            arm ? 0.12 : 0.34,
+          ).normalize();
+          base.slerp(raw.setFromUnitVectors(l.axis, goal), high);
+        } else if (
+          name.startsWith("Spine") ||
+          name === "Head" ||
+          name === "Neck"
+        )
+          base.slerp(
+            raw.setFromAxisAngle(X, win.bow - (name === "Head" ? 0.18 : 0.04)),
+            win.turn,
+          );
+        else if (name.endsWith("UpLeg"))
+          base.slerp(
+            raw.setFromAxisAngle(X, -0.88),
+            Math.max(win.jump, 0.64 * win.bow),
+          );
+        else if (name.endsWith("Leg"))
+          base.slerp(
+            raw.setFromAxisAngle(X, 0.92),
+            Math.max(win.jump, 0.64 * win.bow),
+          );
+        else if (name === "Hips" || name.endsWith("Shoulder"))
+          base.slerp(raw.identity(), win.turn * 0.92);
+      }
       world.copy(base).multiply(bind);
       let par = l.parentLink;
       local.copy(world);
@@ -577,6 +631,7 @@ async function boot() {
     );
     obj.position.y =
       0.075 +
+      (win?.jump || 0) +
       0.76 * jumpArc -
       low +
       (action === "jump" ? 0.54 * blend * s(pi * u) : 0) +
@@ -586,6 +641,8 @@ async function boot() {
       ko * 0.105 +
       running * 0.043 * (1 + Math.sin(stride * 4 * pi));
   }
+  let victoryAt = 0,
+    fired = false;
   let state = "menu",
     clock = 0,
     round = 0,
@@ -1128,6 +1185,7 @@ async function boot() {
       round = d.round;
       const show =
         d.state === "result" && (state !== "result" || theirVote !== d.vote);
+      if (d.state === "end" && state !== "end") victoryAt = clock;
       state = d.state;
       if (state === "result") {
         theirVote = d.vote === true;
@@ -1299,6 +1357,8 @@ async function boot() {
     }
   }
   function reset(menu = false) {
+    fired = false;
+    $("msg").classList.remove("salute", "crowned");
     cut = pulse = 0;
     $("stageTag").hidden = !run || menu;
     if (run)
@@ -1527,7 +1587,9 @@ async function boot() {
         f.guard = f.walk = 0;
       });
       state = "end";
-      wait = 2.8;
+      victoryAt = clock;
+      wait =
+        winner?.wins === 2 ? (run?.final && winner === p ? 4.35 : 3.65) : 2.8;
       $("msg").hidden = false;
       $("msg").textContent = !winner
         ? "DRAW"
@@ -1801,7 +1863,9 @@ async function boot() {
           clock += 1 / 120;
           if (state === "fight") step(1 / 120);
           else if (state === "end") {
-            players.forEach((f) => (f.age += (wait > 2.22 ? 0.24 : 1) / 120));
+            players.forEach(
+              (f) => (f.age += (clock - victoryAt < 0.58 ? 0.24 : 1) / 120),
+            );
             if ((wait -= 1 / 120) <= 0) {
               if (players.some((f) => f.wins === 2)) {
                 state = "result";
@@ -1812,6 +1876,28 @@ async function boot() {
                 reset();
               }
             }
+          }
+        }
+      }
+      if (state === "end" && clock - victoryAt > 0.55) {
+        const winner = players.find((f) => f.wins === 2);
+        if (winner) {
+          const crown = !!run?.final && winner.slot === 0;
+          $("msg").classList.add("salute");
+          if (crown) {
+            $("msg").textContent = "CHAMPION";
+            $("msg").classList.add("crowned");
+          }
+          if (!fired && clock - victoryAt > 1.6) {
+            fired = true;
+            for (const dir of [-1, 1])
+              burst(
+                winner.x + dir * 1.05,
+                1.42,
+                crown ? "#ffca38" : winner.glow,
+                crown ? 36 : 16,
+              );
+            audio.play("round", 0.64, 1.17);
           }
         }
       }
@@ -1850,6 +1936,9 @@ async function boot() {
     let menu = state === "menu",
       mid = (players[0].x + players[1].x) * 0.5,
       span = players[1].x - players[0].x;
+    const winner = state === "end" && players.find((f) => f.wins === 2);
+    const celebrate = winner ? smooth((clock - victoryAt - 0.46) / 0.86) : 0;
+    if (winner) mid += (winner.x - mid) * celebrate;
     let h = Math.max(menu ? 4.78 : 4.6, (span + 3.2) / cam.aspect),
       z = h / 0.48;
     const airborne = players.some(
@@ -1857,6 +1946,7 @@ async function boot() {
     );
     airCam +=
       ((airborne ? 1 : 0) - airCam) * (1 - Math.exp(-dt * (airborne ? 13 : 8)));
+    z += (5.52 / 0.48 - z) * celebrate;
     z *= 1 - 0.155 * cut + 0.14 * airCam;
     viewX += (mid - viewX) * (1 - Math.exp(-dt * 13));
     viewZ += (z - viewZ) * (1 - Math.exp(-dt * 11));
@@ -1867,7 +1957,11 @@ async function boot() {
       1.26 + z * 0.132,
       z,
     );
-    cam.lookAt(mid, menu ? 1.37 : 1.17 + 0.21 * cut + 0.56 * airCam, 0);
+    cam.lookAt(
+      mid,
+      menu ? 1.37 : 1.17 + 0.71 * celebrate + 0.21 * cut + 0.56 * airCam,
+      0,
+    );
     R.render(scene, cam);
     requestAnimationFrame(frame);
   }

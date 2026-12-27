@@ -49,3 +49,14 @@ test("reclaim a half-open connection without losing a seat or disclosing its key
   guest.close();
   assert.equal(new Seat(1).code, 4004);
 });
+test("a leave signal has priority over stale game frames", () => {
+  const host = new Seat(0, crypto.randomUUID()),
+    guest = new Seat(1, crypto.randomUUID());
+  host.bufferedAmount = 18000;
+  guest.post({ frame: "old" });
+  assert.equal(host.events.at(-1).event, "pair");
+  guest.post({ bye: true });
+  assert.deepEqual(host.events.at(-1), { packet: { bye: true } });
+  host.close();
+  guest.close();
+});

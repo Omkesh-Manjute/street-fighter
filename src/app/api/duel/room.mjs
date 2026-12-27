@@ -11,7 +11,11 @@ export function attach(ws) {
     count = 0;
   const timeout = setTimeout(() => ws.close(4000), 8000);
   const send = (socket, data) => {
-    if (socket?.readyState === 1 && socket.bufferedAmount < 16384)
+    if (
+      socket?.readyState === 1 &&
+      (socket.bufferedAmount < 16384 ||
+        (data.packet?.bye === true && socket.bufferedAmount < 32768))
+    )
       socket.send(JSON.stringify(data));
   };
   const detach = () => {

@@ -51,8 +51,12 @@ export function duel({
     const obj = { ...payload, id };
     try {
       if (path === direct) {
-        if (dc?.open && dc.dataChannel.bufferedAmount < 12000) dc.send(obj);
-      } else if (ws?.readyState === 1 && ws.bufferedAmount < 12000)
+        if (dc?.open && (payload.bye || dc.dataChannel.bufferedAmount < 12000))
+          dc.send(obj);
+      } else if (
+        ws?.readyState === 1 &&
+        (payload.bye || ws.bufferedAmount < 12000)
+      )
         ws.send(JSON.stringify(obj));
     } catch {
       path.open = false;
@@ -267,8 +271,11 @@ export function duel({
       document.removeEventListener("visibilitychange", restore);
       clearInterval(heartbeat);
       clearTimeout(retry);
-      ws?.close();
-      peer?.destroy();
+      // Allow a reliable leave packet to flush before tearing down either path.
+      setTimeout(() => {
+        ws?.close();
+        peer?.destroy();
+      }, 350);
     },
   };
 }
