@@ -1,3 +1,4 @@
+import { roster, fixture, resultOf, plan, pair, decode } from "./circuit.mjs";
 import { mixer } from "./audio";
 import * as T from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
@@ -143,8 +144,17 @@ batch(stage);
 async function boot() {
   let stageNo = -1,
     swap = 0;
-  const names = ["VEER", "NIRA", "KAAL", "ZARA"],
-    colors = ["#ff9636", "#43faff", "#e353ff", "#ff4653"],
+  const combat = JSON.parse(
+    new TextDecoder().decode(
+      gunzipSync(
+        Uint8Array.from(atob($("combat").content.textContent), (c) =>
+          c.charCodeAt(0),
+        ),
+      ),
+    ),
+  );
+  const names = roster.map((r) => r[0]),
+    colors = roster.map((r) => r[1]),
     stages = [
       "MOONFALL TEMPLE",
       "AURORA FJORD",
@@ -161,8 +171,10 @@ async function boot() {
     smooth = (x) => clamp(x) ** 2 * (3 - 2 * clamp(x)),
     moves = {
       slash: [0.43, 0.207, 14, 1.85],
-      kick: [0.46, 0.215, 16, 1.94],
-      back: [0.76, 0.375, 24, 2.08],
+      kick: [0.565, 0.258, 17, 1.96],
+      upper: [0.53, 0.215, 17, 1.59],
+      elbow: [0.52, 0.229, 18, 1.52],
+      back: [0.84, 0.504, 24, 2.02],
       jump: [0.82, 0.39, 21, 2.44],
       nova: [0.85, 0.347, 38, 2.85],
       lunge: [0.555, 0.24, 16, 1.86],
@@ -176,6 +188,8 @@ async function boot() {
     "kick",
     "back",
     "jump",
+    "elbow",
+    "upper",
     "nova",
     "evade",
     "lunge",
@@ -203,6 +217,34 @@ async function boot() {
         o.frustumCulled = false;
         o.material.side = T.DoubleSide;
         const mat = o.material;
+        if (index >= 4) {
+          mat.roughness = index === 7 ? 0.44 : 0.63;
+          mat.metalness = index === 7 ? 0.38 : index === 6 ? 0.27 : 0.04;
+          if (mat.normalMap) mat.normalScale.setScalar(0.78);
+          if (index === 7) {
+            mat.color.multiplyScalar(2.28);
+            mat.metalness = 0.22;
+            mat.roughness = 0.36;
+          }
+          if (index === 6) mat.color.multiplyScalar(1.14);
+          if (/Visor/.test(mat.name)) {
+            mat.emissive.setHex(0x007bb5);
+            mat.emissiveIntensity = 0.56;
+          }
+        }
+        // Keep silhouettes readable against both dark and sunlit backdrops.
+        const edge = new T.Color(colors[index]).multiplyScalar(
+          index === 7 ? 0.5 : 0.21,
+        );
+        mat.onBeforeCompile = (shader) => {
+          shader.uniforms.edgeLight = { value: edge };
+          shader.fragmentShader =
+            "uniform vec3 edgeLight;\n" +
+            shader.fragmentShader.replace(
+              "#include <opaque_fragment>",
+              "outgoingLight += edgeLight * pow(1.0 - clamp(dot(normalize(vViewPosition),normal),0.0,1.0),3.5);\n#include <opaque_fragment>",
+            );
+        };
         if (mat.map)
           mat.map.anisotropy = Math.min(4, R.capabilities.getMaxAnisotropy());
         if (/Skin|Hair|Beard/.test(mat.name)) {
@@ -246,6 +288,8 @@ async function boot() {
       l.parentLink = links.find((x) => x.name === l.parent);
     // Each palm has a different rest orientation. Derive flexion axes before posing.
     for (const side of ["LeftHand", "RightHand"]) {
+      if (!["Index1", "Pinky1", "Thumb3"].every((k) => bones[side + k]))
+        continue;
       const point = (k) => bones[side + k].getWorldPosition(new V());
       const wrist = point(""),
         palm = point("Index1")
@@ -256,6 +300,7 @@ async function boot() {
       for (const digit of ["Index", "Middle", "Ring", "Pinky", "Thumb"]) {
         for (let i = 3; i > 0; i--) {
           const joint = bones[side + digit + i];
+          if (!joint) continue;
           const localNormal = palm
             .clone()
             .applyQuaternion(joint.getWorldQuaternion(new Q()).invert());
@@ -267,7 +312,7 @@ async function boot() {
         }
       }
     }
-    const size = [2.39, 2.29, 2.475, 2.35][index] / height;
+    const size = roster[index][3] / height;
     obj.scale.setScalar(size);
     obj.visible = false;
     scene.add(obj);
@@ -285,7 +330,7 @@ async function boot() {
       n >= stages.length ||
       !Number.isInteger(v) ||
       v < 0 ||
-      v >= 12
+      v >= roster.length * (roster.length - 1)
     )
       return;
     if (n !== stageNo) {
@@ -334,8 +379,7 @@ async function boot() {
     }
     if (swap === v && players[0].skin) return;
     swap = v;
-    let a = Math.floor(v / 3),
-      b = (a + 1 + (v % 3)) % 4;
+    let [a, b] = decode(v);
     for (let s of skins) s.obj.visible = false;
     players.forEach((f, i) => {
       f.id = i ? b : a;
@@ -346,20 +390,23 @@ async function boot() {
       f.trail.material.color.set(f.glow);
       f.initialized = false;
       $(i ? "rightName" : "leftName").textContent = names[f.id];
-      $(i ? "p2" : "swap").textContent = names[f.id] + "  ›";
+      const button = $(i ? "p2" : "swap");
+      button.textContent = names[f.id] + "  ›";
+      button.dataset.style = roster[f.id][4];
+      button.style.setProperty("--hero", f.glow);
     });
   }
   $("arena").onclick = () => select((stageNo + 1) % stages.length, swap);
   function cycle(i) {
     let [a, b] = players.map((f) => f.id);
     if (i) {
-      b = (b + 1) % 4;
-      if (a === b) b = (b + 1) % 4;
+      b = (b + 1) % roster.length;
+      if (a === b) b = (b + 1) % roster.length;
     } else {
-      a = (a + 1) % 4;
-      if (a === b) a = (a + 1) % 4;
+      a = (a + 1) % roster.length;
+      if (a === b) a = (a + 1) % roster.length;
     }
-    select(stageNo, a * 3 + ((b - a + 3) % 4));
+    select(stageNo, pair(a, b));
   }
   $("swap").onclick = () => cycle(0);
   $("p2").onclick = () => cycle(1);
@@ -377,6 +424,21 @@ async function boot() {
         t - i,
       );
   }
+  const captured = {
+    kick: "roundhouse",
+    back: "spin",
+    upper: "uppercut",
+    elbow: "elbow",
+    hurt: "hurt",
+    down: "down",
+  };
+  function offset(name, u) {
+    const values = combat[name + "Offset"];
+    if (!values) return 0;
+    const t = u * (values.length - 1),
+      i = Math.floor(t);
+    return values[i] + ((values[i + 1] ?? values[i]) - values[i]) * (t - i);
+  }
   function pose(f, time, action, u, walk, guard, dt) {
     let { obj, bones, links, size } = f.skin;
     let clip =
@@ -389,6 +451,9 @@ async function boot() {
           : action === "nova"
             ? mocap.heavy
             : null;
+    const key = captured[action];
+    if (key) clip = combat[key];
+    const idlePhase = (time * (0.41 + 0.013 * f.id) + 0.137 * f.id) % 1;
     let hit = action === "hurt" ? s(u * pi) : 0,
       ko = action === "down" ? smooth(u) : 0,
       travel = f.x - (f.prevX ?? f.x);
@@ -402,32 +467,31 @@ async function boot() {
       running = walk * (1 - guard) * (1 - ko);
 
     let blend = clip ? smooth(u / 0.23) * smooth((1 - u) / 0.25) : 0;
+    if (action === "down") blend = smooth(u / 0.1);
+    if (action === "hurt") blend = smooth(u / 0.14) * smooth((1 - u) / 0.27);
     const dodge = action === "evade" ? s(pi * u) : 0,
       sweep = action === "sweep",
-      spin = action === "back",
-      lowKick = action === "kick" || sweep,
-      strike = spin || lowKick;
+      strike = sweep;
     const lift = smooth(u / 0.34) * smooth((1 - u) / 0.36);
     const extension = smooth((u - 0.24) / 0.225) * smooth((0.8 - u) / 0.24);
-    const turn = spin ? pi * (smooth(u / 0.39) + smooth((u - 0.57) / 0.43)) : 0;
+
     let lean = clip || strike ? s(u * pi) : 0;
     f.root.rotation.y = f.dir * (pi / 2 - (state === "menu" ? 0.37 : 0.14));
-    obj.rotation.set(
-      -hit * 0.41 - ko * 1.51 - dodge * 0.24,
-      turn + dodge * 0.42,
-      0,
-      "YXZ",
-    );
+    obj.rotation.set(-dodge * 0.24, dodge * 0.42, 0, "YXZ");
     obj.position.set(
       0,
       0,
-      -ko * 0.33 +
-        lean * (spin ? 0.26 : action === "jump" ? 0.14 : 0.29) -
-        hit * 0.16,
+      (key
+        ? offset(key, u) *
+          blend *
+          (action === "back" ? 0.135 : action === "down" ? 0.46 : 0.8)
+        : lean * (action === "jump" ? 0.14 : 0.29)) +
+        offset("guard", idlePhase) * 0.34 * (1 - blend) * (1 - running) -
+        hit * 0.08,
     );
     for (let l of links) {
       let { name, b, bind, parent, world, local } = l;
-      sample(mocap.idle, name, 0.5 + 0.48 * s(time * 2.1 + f.id), base);
+      sample(combat.guard, name, idlePhase, base);
       if (running > 0.005) {
         const lower = /Leg|Foot|ToeBase|Hips/.test(name);
         base.slerp(
@@ -451,65 +515,32 @@ async function boot() {
         if (name === "LeftLeg" || (dodge && name === "RightLeg"))
           base.slerp(raw.setFromAxisAngle(X, 0.88), bend);
       }
-      if (strike) {
+      if (sweep) {
         if (name === "Hips") base.slerp(raw.identity(), lift * 0.83);
         if (name === "RightUpLeg")
-          base.slerp(
-            raw.setFromAxisAngle(
-              X,
-              spin
-                ? 0.25 + 1.5 * extension
-                : sweep
-                  ? -0.85 - 0.32 * extension
-                  : -1.19 - 0.53 * extension,
-            ),
-            lift,
-          );
+          base.slerp(raw.setFromAxisAngle(X, -0.85 - 0.32 * extension), lift);
         if (name === "RightLeg")
-          base.slerp(
-            raw.setFromAxisAngle(
-              X,
-              spin
-                ? 1.34 + 0.52 * extension
-                : sweep
-                  ? 0.61 - 1.7 * extension
-                  : 0.42 - 1.88 * extension,
-            ),
-            lift,
-          );
+          base.slerp(raw.setFromAxisAngle(X, 0.61 - 1.7 * extension), lift);
         if (name === "RightFoot" || name === "RightToeBase")
-          base.slerp(
-            raw.setFromAxisAngle(X, spin ? 1.26 : 0.14 + extension * 0.18),
-            lift,
-          );
-        if (!sweep && name === "LeftUpLeg")
-          base.slerp(raw.setFromAxisAngle(X, -0.21), lift * 0.92);
-        if (!sweep && name === "LeftLeg")
-          base.slerp(raw.setFromAxisAngle(X, 0.23), lift * 0.94);
+          base.slerp(raw.setFromAxisAngle(X, 0.14 + extension * 0.18), lift);
       }
       world.copy(base).multiply(bind);
       let par = l.parentLink;
       local.copy(world);
       if (par) local.premultiply(tmp.copy(par.world).invert());
-      if (ko && name.endsWith("UpLeg"))
-        local.slerp(
-          bind.clone().premultiply(links[0].bind.clone().invert()),
-          ko * 0.8,
-        );
       if (name === "Spine2")
         local.multiply(
           tmp.setFromAxisAngle(
             X,
-            (spin ? 0.83 : lowKick ? -0.29 : 0) * lift +
+            (sweep ? -0.29 : 0) * lift +
               guard * 0.32 +
               dodge * 0.22 +
               (action === "lunge" ? 0.19 * blend : 0) -
-              hit * 0.4 +
+              hit * 0.03 +
               0.03 * s(time * 3),
           ),
         );
-      if (spin && name === "Neck")
-        local.multiply(tmp.setFromAxisAngle(Y, -0.83 * lift));
+
       if (name.endsWith("ForeArm"))
         local.multiply(tmp.setFromAxisAngle(X, -guard * 0.54));
       if (!f.initialized) b.quaternion.copy(local);
@@ -531,7 +562,10 @@ async function boot() {
       0.075 -
       low +
       (action === "jump" ? 0.54 * blend * s(pi * u) : 0) +
-      ko * 0.16 +
+      (action === "back"
+        ? 0.42 * Math.pow(Math.sin(Math.PI * clamp((u - 0.37) / 0.32)), 2)
+        : 0) +
+      ko * 0.105 +
       running * 0.043 * (1 + Math.sin(stride * 4 * pi));
   }
   let state = "menu",
@@ -546,8 +580,7 @@ async function boot() {
     buffer = "",
     ttl = 0,
     wait = 0,
-    ai = 0,
-    intent = 0;
+    ai = 0;
   // Thin camera-facing flame sheets, with independent noise for each brazier.
   const heatClock = { value: 0 };
   const flameMaterial = new T.ShaderMaterial({
@@ -579,7 +612,7 @@ async function boot() {
     scene.add(flame);
     cyl(scene, 0x824d24, x, 0.926, -3.8, 0.21, 0.11, 0.115, 12);
   }
-  const signature = ["SOLAR BREAK", "ION STORM", "VOID CRUSH", "PHOENIX RISE"];
+  const signature = roster.map((r) => r[2]);
   let pulse = 0,
     cut = 0;
   let flare = new T.PointLight(0xffbb44, 0, 4);
@@ -644,15 +677,19 @@ async function boot() {
       superhit = final || f.action === "nova";
     let x = e.x + e.dir * 0.22,
       y =
-        f.action === "sweep"
-          ? 0.54
-          : f.action === "kick"
-            ? 1.12
-            : f.action === "back"
-              ? 1.44
-              : f.action === "jump"
-                ? 1.73
-                : 1.96;
+        f.action === "upper"
+          ? 1.22
+          : f.action === "elbow"
+            ? 1.88
+            : f.action === "sweep"
+              ? 0.54
+              : f.action === "kick"
+                ? 1.55
+                : f.action === "back"
+                  ? 1.44
+                  : f.action === "jump"
+                    ? 1.73
+                    : 1.96;
     pulse = superhit ? 1 : 0.55;
     flare.color.set(e.block ? "#e4eeff" : f.glow);
     flare.position.set(x, y, 0.61);
@@ -754,9 +791,75 @@ async function boot() {
     $("result").hidden = true;
     document.body.classList.remove("finished");
   }
+  let run = null,
+    saved = null;
+  const saveKey = "astra.tournament.v1";
+  try {
+    const cache = JSON.parse(localStorage.getItem(saveKey));
+    if (cache) saved = fixture(cache.hero, cache.step);
+  } catch {}
+  function persist(value) {
+    saved = value;
+    try {
+      if (value)
+        localStorage.setItem(
+          saveKey,
+          JSON.stringify({ hero: value.hero, step: value.step }),
+        );
+      else localStorage.removeItem(saveKey);
+    } catch {}
+  }
+  function preview(match) {
+    if (!match) return;
+    const { hero, step, opponent, stage, final, total } = match;
+    $("tourTitle").textContent = final
+      ? "GRAND FINAL"
+      : "FIGHT " + (step + 1) + " / " + total;
+    $("meet").textContent = names[hero] + "  VS  " + names[opponent];
+    $("meet").style.color = roster[opponent][1];
+    $("tourArena").textContent =
+      stages[stage] + "  ·  " + roster[opponent][4].toUpperCase();
+    $("tip").textContent = roster[opponent][6];
+    $("path").replaceChildren();
+    for (let i = 0; i < total; i++) {
+      const node = document.createElement("span");
+      node.textContent = i < step ? "✓" : i === total - 1 ? "★" : i + 1;
+      node.className = i < step ? "cleared" : i === step ? "current" : "";
+      node.title = names[fixture(hero, i).opponent];
+      $("path").append(node);
+    }
+    $("begin").textContent =
+      saved && saved.hero === hero && saved.step === step && step > 0
+        ? "CONTINUE"
+        : "FIGHT";
+    $("newRun").hidden =
+      !saved || (saved.step === 0 && saved.hero === players[0].id);
+    $("newRun").textContent = "Start over as " + names[players[0].id];
+    $("newRun").onclick = () => {
+      preview(fixture(players[0].id, 0));
+      $("newRun").hidden = true;
+      $("begin").textContent = "START NEW RUN";
+    };
+    $("begin").onclick = () => {
+      $("ladder").close();
+      run = match;
+      persist(run);
+      select(stage, pair(hero, opponent));
+      start();
+    };
+  }
+  $("tournament").onclick = () => {
+    preview(saved || fixture(players[0].id, 0));
+    $("ladder").showModal();
+  };
+  $("dismiss").onclick = () => $("ladder").close();
   function restart() {
     gameId++;
-    select((stageNo + 1) % stages.length, swap);
+    if (run) {
+      run = resultOf(run, players[0].wins === 2);
+      if (!run) return leave();
+      select(run.stage, pair(run.hero, run.opponent));
+    } else select((stageNo + 1) % stages.length, swap);
     resetVotes();
     remote.clear();
     players.forEach((f) => {
@@ -789,7 +892,9 @@ async function boot() {
             ? me || names[f.id]
             : side
               ? rival || names[f.id]
-              : "CPU") +
+              : run
+                ? names[f.id]
+                : "CPU") +
           "  " +
           f.wins,
       )
@@ -805,6 +910,24 @@ async function boot() {
         ? "Accept rematch"
         : "Rematch";
     $("again").disabled = myVote;
+    if (run) {
+      const won = players[0].wins === 2,
+        next = resultOf(run, won);
+      persist(next);
+      $("match").textContent =
+        "TOURNAMENT   •   " + (run.step + 1) + " / " + run.total;
+      $("winner").textContent = next
+        ? won
+          ? "VICTORY"
+          : "DEFEAT"
+        : "CHAMPION";
+      $("vote").textContent = next
+        ? (won ? "Next up · " + names[next.opponent] + "   —   " : "") +
+          roster[next.opponent][6]
+        : "All seven challengers defeated";
+      $("again").textContent = next ? (won ? "Next fight" : "Retry") : "Finish";
+      $("exit").hidden = !next;
+    }
   }
   function vote() {
     if (stalled || state !== "result" || myVote) return;
@@ -834,9 +957,11 @@ async function boot() {
     }, 2200);
   };
   function send(data) {
-    session?.send({ ...data, build: 5, name: me, gameId, vote: myVote });
+    session?.send({ ...data, build: 6, name: me, gameId, vote: myVote });
   }
   function leave(reason = "") {
+    run = null;
+    $("exit").hidden = false;
     $("leaveBox").close();
     $("recover").hidden = true;
     stalled = false;
@@ -885,7 +1010,7 @@ async function boot() {
   }
   function data(d) {
     if (!d || typeof d !== "object") return;
-    if (d.build !== 5)
+    if (d.build !== 6)
       return leave(
         "Version mismatch. Both players should refresh the game and use a new invite.",
       );
@@ -1157,6 +1282,15 @@ async function boot() {
   }
   function reset(menu = false) {
     cut = pulse = 0;
+    $("stageTag").hidden = !run || menu;
+    if (run)
+      $("stageTag").textContent = run.final
+        ? "FINAL"
+        : "FIGHT " + (run.step + 1) + " / " + run.total;
+    $("tournament").textContent =
+      saved && saved.step
+        ? "RESUME   •   " + (saved.step + 1) + "/" + saved.total
+        : "TOURNAMENT";
     pending = "";
     if (!menu) audio.play("round", 0.92, 1);
     remote.clear();
@@ -1165,6 +1299,7 @@ async function boot() {
       Object.assign(f, {
         combo: 0,
         contact: -12,
+        lastMove: "",
         lastStrike: -12,
         dodgeAt: -12,
         nextFoot: 0,
@@ -1214,6 +1349,14 @@ async function boot() {
     )
       return;
     if (a === "nova") f.power = 0;
+    if (
+      a === "slash" &&
+      f.lastMove === "slash" &&
+      clock - f.lastStrike < 0.85 &&
+      Math.abs(f.x - players[1 - f.slot].x) < 1.55
+    )
+      a = "elbow";
+    f.lastMove = a;
     if (a === "evade") f.dodgeAt = clock;
     f.alt = a === "slash" && clock - (f.lastStrike ?? -10) < 0.89 && !f.alt;
     f.lastStrike = clock;
@@ -1222,57 +1365,33 @@ async function boot() {
     f.hit = false;
     audio.swing(a, f.x);
   }
+  let decision = { dir: 0, guard: false, move: "" };
   function step(dt) {
     seconds = Math.max(0, seconds - dt);
     let [p, q] = players,
       dist = q.x - p.x;
     ai -= dt;
-    if (ai <= 0) {
-      ai = 0.18 + Math.random() * 0.3;
-      intent = Math.random();
+    const difficulty = run ? run.step : 2;
+    if (!side && ai <= 0) {
+      decision = plan(q, p, dist, moves, difficulty);
+      ai = decision.delay;
     }
     for (let f of players) {
       let bot = f === q && !side,
         controls = f === q ? remote : keys,
         d = bot
-          ? dist > 1.52
-            ? 1
-            : intent < 0.15
-              ? -1
-              : 0
+          ? decision.dir
           : (Number(controls.has("d")) - Number(controls.has("a"))) * f.dir;
       if (f.action && (f.age += dt) >= moves[f.action][0]) f.action = "";
-      if (
-        bot &&
-        !f.action &&
-        intent < 0.11 &&
-        dist < 1.8 &&
-        p.action &&
-        p.age < 0.16
-      )
-        attack(f, "evade");
-      if (bot && !f.action && intent > 0.19 && intent < 0.27 && dist < 2.32)
-        attack(f, dist > 1.72 ? "lunge" : "sweep");
-      f.block =
-        !f.action && (bot ? dist < 2.6 && intent > 0.74 : controls.has("l"));
-      if (
-        bot &&
-        dist < (intent > 0.68 ? 2.45 : 1.85) &&
-        intent > 0.28 &&
-        intent < 0.74
-      )
-        attack(
-          f,
-          f.power === 100
-            ? "nova"
-            : intent > 0.68
-              ? "jump"
-              : intent < 0.36
-                ? "back"
-                : dist < 1.8 && intent < 0.45
-                  ? "kick"
-                  : "slash",
+      f.block = !f.action && (bot ? decision.guard : controls.has("l"));
+      if (bot && !f.action && !f.block && decision.move) {
+        attack(f, decision.move);
+        decision.move = "";
+        ai = Math.max(
+          ai,
+          moves[f.action]?.[0] + 0.23 - 0.035 * difficulty || 0.16,
         );
+      }
       if (
         f === q &&
         side &&
@@ -1292,7 +1411,11 @@ async function boot() {
       f.guard += clamp(+f.block - f.guard, -dt * 10, dt * 10);
       f.walk += clamp(Math.abs(d) - f.walk, -dt * 10, dt * 10);
       f.x = clamp(
-        f.x + dt * d * f.dir * (bot ? 1.63 : f.id === 1 ? 3.18 : 2.8),
+        f.x +
+          dt *
+            d *
+            f.dir *
+            (bot ? 1.38 + difficulty * 0.18 : f.id === 1 ? 3.18 : 2.8),
         -3.48,
         3.48,
       );
@@ -1304,6 +1427,8 @@ async function boot() {
         );
       if (f.action === "lunge" && f.age < 0.24 && dist > 1.38)
         f.x += f.dir * dt * 2.65;
+      if (f.action === "back" && f.age > 0.1 && f.age < 0.48 && dist > 1.44)
+        f.x += f.dir * dt * 1.53;
       if (f.action === "jump" && f.age > 0.13 && f.age < 0.39 && dist > 1.42)
         f.x += f.dir * dt * 2.5;
       if (f.action === "nova" && f.age < 0.29 && dist > 1.35)
@@ -1347,7 +1472,13 @@ async function boot() {
       }
       impact(f, e);
       e.x = clamp(e.x + f.dir * (e.block ? 0.12 : 0.38), -3.48, 3.48);
-      freeze = !e.hp ? 0.145 : e.block ? 0.025 : 0.058;
+      freeze = !e.hp
+        ? 0.145
+        : e.block
+          ? 0.025
+          : ["back", "elbow", "upper", "nova"].includes(f.action)
+            ? 0.084
+            : 0.05;
       shake = !e.hp ? 0.25 : e.block ? 0.027 : 0.11;
     }
     if (seconds <= 0 || !p.hp || !q.hp) {
@@ -1376,7 +1507,7 @@ async function boot() {
     for (let f of players) {
       let i = f.slot ?? f.id;
       const mine = i === (side === "guest" ? 1 : 0);
-      const player = mine ? me : side ? rival : "CPU";
+      const player = mine ? me : side ? rival : run ? "" : "CPU";
       const tag = $(i ? "rightName" : "leftName");
       const display = player || names[f.id];
       if (tag.textContent !== display) tag.textContent = display;
@@ -1431,7 +1562,7 @@ async function boot() {
       const backward = side === "guest" ? "d" : "a";
       buffer = {
         h: "evade",
-        j: keys.has(forward) ? "lunge" : "slash",
+        j: keys.has(forward) ? "lunge" : keys.has(backward) ? "upper" : "slash",
         k: keys.has(backward) ? "sweep" : "kick",
         i: "nova",
         u: "back",
@@ -1563,11 +1694,12 @@ async function boot() {
   $("play").onclick = start;
   $("pause").onclick = () => press("p");
   $("back").onclick = askExit;
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < roster.length; i++) {
     await loadFighter(i);
-    $("progress").textContent = names[i] + "  /  " + (i + 1) + " OF 4";
+    $("progress").textContent =
+      names[i] + "  /  " + (i + 1) + " OF " + roster.length;
   }
-  select(1, 0);
+  select(1, pair(6, 7));
   $("loader").remove();
   let slow = 0,
     last = performance.now(),
@@ -1673,9 +1805,11 @@ async function boot() {
     let menu = state === "menu",
       mid = (players[0].x + players[1].x) * 0.5,
       span = players[1].x - players[0].x;
-    let h = Math.max(menu ? 4.39 : 4.41, (span + 3.2) / cam.aspect),
+    let h = Math.max(menu ? 4.78 : 4.6, (span + 3.2) / cam.aspect),
       z = h / 0.48;
-    const airborne = players.some((f) => f.action === "jump" && f.age < 0.63);
+    const airborne = players.some(
+      (f) => ["jump", "back"].includes(f.action) && f.age < 0.63,
+    );
     airCam +=
       ((airborne ? 1 : 0) - airCam) * (1 - Math.exp(-dt * (airborne ? 13 : 8)));
     z *= 1 - 0.155 * cut + 0.072 * airCam;
@@ -1688,7 +1822,7 @@ async function boot() {
       1.26 + z * 0.132,
       z,
     );
-    cam.lookAt(mid, menu ? 1.28 : 1.17 + 0.21 * cut + 0.31 * airCam, 0);
+    cam.lookAt(mid, menu ? 1.37 : 1.17 + 0.21 * cut + 0.31 * airCam, 0);
     R.render(scene, cam);
     requestAnimationFrame(frame);
   }

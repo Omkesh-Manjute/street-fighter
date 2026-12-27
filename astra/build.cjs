@@ -22,6 +22,36 @@ let data = ["Veer", "Nira", "Kaal", "Zara"]
       "</template>",
   )
   .join("");
+// The Mixamo data ships only inside the playable game. Preserve that
+// section for code-only builds without requiring the private FBX exports.
+const start = "<!--arena-roster-->",
+  end = "<!--/arena-roster-->";
+const root = process.env.ASTRA_MIXAMO_DIR;
+let packed;
+if (root) {
+  packed = ["Remy", "Vampire", "Vanguard", "Paladin", "Combat"]
+    .map((name, i) => {
+      const id = i === 4 ? "combat" : "data" + (i + 4);
+      return (
+        "<template id=" +
+        id +
+        ">" +
+        fs.readFileSync(require("path").join(root, name + ".gz"), "base64") +
+        "</template>"
+      );
+    })
+    .join("");
+} else {
+  packed = fs
+    .readFileSync("../public/astra.html", "utf8")
+    .split(start)[1]
+    ?.split(end)[0];
+  if (!packed?.includes("<template id=combat>"))
+    throw Error(
+      "Restore the released public/astra.html or set ASTRA_MIXAMO_DIR",
+    );
+}
+data += start + packed + end;
 let js = esbuild.buildSync({
   entryPoints: ["main.js"],
   minify: true,

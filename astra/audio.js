@@ -133,12 +133,14 @@ export function mixer() {
           evade: 1.26,
           sweep: 1.17,
           lunge: 1.5,
+          upper: 1.32,
+          elbow: 1.69,
         }[a] || 1,
         x,
       );
     },
     hit(a, block, final, x) {
-      const heavy = ["nova", "jump", "back"].includes(a);
+      const heavy = ["nova", "jump", "back", "elbow", "upper"].includes(a);
       play(
         block ? "block" : ["slash", "lunge"].includes(a) ? "slash" : "kick",
         block ? 0.72 : 1.1,

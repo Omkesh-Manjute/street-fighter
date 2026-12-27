@@ -1,8 +1,8 @@
-# Astra Arena V
+# Astra Arena VI
 
 Open [the self-contained game](../public/astra.html) in Chrome. Download the raw file first when viewing on GitHub. The existing web app also serves it at /astra.html. The CPU mode runs offline. Landscape recommended on mobile.
 
-Select the left fighter, the opponent and the stage using the three buttons under the title. Each fighter button cycles through the remaining roster. Win two rounds. A/D moves left/right, J chains a cross and jab, K delivers a quick front kick, U spins into a back kick, O launches a flying kick, L guards, I uses Astra at full energy or when the opponent has 25 HP or less. P pauses offline. H evades with a short invulnerable window and a 1.1 second cooldown. Hold toward your opponent and punch to lunge, or hold away and kick to sweep. Jump kicks clear sweeps. Escape asks before leaving online. Drag the round stick and use the seven action buttons on touchscreens. Open the question mark on the title screen for an icon guide. Standard gamepads use the left stick or D-pad, bottom for punch, right for kick, left for guard, top for Astra, left and right shoulder buttons for back and jump kicks, left trigger for evade and Start for offline pause.
+Select the left fighter, the opponent and the stage using the three buttons under the title. Each fighter button cycles through the remaining roster. Win two rounds. A/D moves left/right, J chains a cross and jab, K delivers a roundhouse, U spins into a back kick, O launches a flying kick, L guards, I uses Astra at full energy or when the opponent has 25 HP or less. P pauses offline. H evades with a short invulnerable window and a 1.1 second cooldown. Hold toward your opponent and punch to lunge, hold away and kick to sweep, or hold away and punch for a body shot. Chain two punches at close range for an elbow. Jump kicks clear sweeps. Escape asks before leaving online. Drag the round stick and use the seven action buttons on touchscreens. Open the question mark on the title screen for an icon guide. Standard gamepads use the left stick or D-pad, bottom for punch, right for kick, left for guard, top for Astra, left and right shoulder buttons for back and jump kicks, left trigger for evade and Start for offline pause.
 
 Music starts on first interaction. Use the speaker to adjust music and effects separately. Both levels are saved on this device. The music loops under the fight and quiets on pause. Online matches keep running when you open the audio controls.
 
@@ -14,8 +14,16 @@ Cycle the arena button through Aurora Fjord, Eclipse Forge, Blossom Pass, Storm 
 | Nira | Faster footwork under player control | Ion Storm |
 | Kaal | Extra punch damage | Void Crush |
 | Zara | Extra kick damage | Phoenix Rise |
+| Remy | Uppercut | Iron Tempest |
+| Vesper | Low sweep | Nightfall |
+| Vanguard | Lunging strike | Shockwave |
+| Paladin | Spinning back kick | Sunder |
 
-The four finishers share a captured strike animation with individual names and effects. Run, punch, jump kick and stance are retargeted capture samples. Front and spinning kicks, guard, movement overlays, fall and hit reactions are procedural.
+The new fighters have signature CPU tactics. Astra finishers share a captured strike with individual effects. Boxing stance, roundhouse, spin, body shot, elbow, hit and fall use retargeted Mixamo animation.
+
+## Tournament
+
+Choose your fighter and Tournament. Face all seven rivals in succession and win two rounds per fight. Retry a loss at the same stage. Your next opponent is saved in this browser after victory until you win the final. Friend matches remain separate.
 
 ## Friend rooms
 
@@ -27,11 +35,11 @@ Relay requires Vercel Fluid compute, Node and WebSocket upgrades. The server lim
 
 ## Build
 
-From this directory with Node 22 or later run npm ci then npm run build. The resulting ../public/astra.html includes all assets and dependencies. The four art/*.gz files are gzip-compressed GLB containers for the browser loader with WebP textures. See NOTICE.txt for asset provenance. Asset credits and library licenses are also embedded in the HTML.
+From this directory with Node 22 or later run npm ci then npm run build. The resulting ../public/astra.html includes all assets and dependencies. Keep the committed HTML in place when building. It supplies the embedded Mixamo section for rebuilds. The four art/*.gz files are gzip-compressed GLB containers for the browser loader with WebP textures. See NOTICE.txt for asset provenance. Asset credits and library licenses are also embedded in the HTML.
 
 ## Relay and browser tests
 
-Run `node --test room.test.mjs` in astra to check active seat replacement and isolation.
+Run `node --test *.test.mjs` in astra to check active seat replacement and isolation.
 
 With Chrome installed, run the following from astra. The optional Playwright dependency is only used by this test. Substitute a deployment URL you control for the example.
 

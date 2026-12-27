@@ -14,7 +14,7 @@ export function duel({
 }) {
   const id = crypto.randomUUID(),
     seatKey = crypto.randomUUID(),
-    prefix = "astra-live5-",
+    prefix = "astra-live6-",
     started = performance.now();
   let peer,
     dc,
