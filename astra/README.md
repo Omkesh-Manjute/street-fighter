@@ -21,6 +21,12 @@ Cycle the arena button through Aurora Fjord, Eclipse Forge, Blossom Pass, Storm 
 
 The new fighters have signature CPU tactics. Astra finishers share a captured strike with individual effects. Boxing stance, roundhouse, spin, body shot, elbow, hit and fall use retargeted Mixamo animation.
 
+## Practice and match stats
+
+Choose your two fighters and arena, then Practice. The timer is disabled and Astra is charged. Tap Still to cycle through Guard and Spar. The centre hint shows touch and keyboard commands. Connect with the suggested move to advance, or tap the hint to skip it. Reset with ↻ or R. Knockouts reset the practice pair without affecting tournament progress.
+
+After a match the scorecard counts your unblocked hits, longest chain and successful blocks across all rounds. The host sends each player's totals at match end. A rematch starts new totals.
+
 ## Tournament
 
 Choose your fighter and Tournament. Face all seven rivals in succession and win two rounds per fight. Retry a loss at the same stage. Your next opponent is saved in this browser after victory until you win the final. Friend matches remain separate.

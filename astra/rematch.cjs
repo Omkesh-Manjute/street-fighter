@@ -140,6 +140,13 @@ async function run(browser) {
       await p.locator("#result").waitFor({ timeout: 15000 });
       assert.equal(await p.innerText("#match"), "MATCH " + match + " COMPLETE");
     }
+    for (const page of [host, guest]) {
+      const [hits, best, blocks] = await page
+        .locator("#stats b")
+        .evaluateAll((nodes) => nodes.map((n) => Number(n.textContent)));
+      assert(hits >= 0 && best <= hits && blocks >= 0);
+      if (page === host) assert(hits > 0 && best > 0);
+    }
     assert.equal(await host.innerText("#winner"), "VICTORY");
     assert.equal(await guest.innerText("#winner"), "DEFEAT");
     const [first, second] = match % 2 ? [guest, host] : [host, guest];

@@ -1,3 +1,10 @@
+import {
+  drills,
+  targetModes,
+  freshStats,
+  recordHit,
+  validStats,
+} from "./training.mjs";
 import { celebration } from "./victory.mjs";
 import { command, airCombo } from "./controls.mjs";
 import { roster, fixture, resultOf, plan, pair, decode } from "./circuit.mjs";
@@ -649,7 +656,6 @@ async function boot() {
     seconds,
     freeze = 0,
     shake = 0,
-    mode = 0,
     keys = new Set(),
     audio = mixer(),
     buffer = "",
@@ -724,6 +730,40 @@ async function boot() {
     }),
   );
   scene.add(dust);
+  let stats = [freshStats(), freshStats()];
+  let practice = false,
+    mode = 0,
+    drill = 0,
+    tipUntil = 0;
+  function lesson() {
+    const [, label, pad, keys] = drills[drill];
+    $("targetMode").textContent = targetModes[mode] + " ›";
+    $("lesson").textContent = label + "   " + pad + "   /   " + keys;
+    $("lesson").classList.remove("landed");
+    tipUntil = 0;
+  }
+  function trainingReset() {
+    round = 1;
+    players.forEach((f) => (f.wins = 0));
+    reset();
+    lesson();
+  }
+  $("practice").onclick = () => {
+    if (state !== "menu" || side) return;
+    practice = true;
+    mode = drill = 0;
+    start();
+    lesson();
+  };
+  $("targetMode").onclick = () => {
+    mode = (mode + 1) % targetModes.length;
+    trainingReset();
+  };
+  $("recenter").onclick = trainingReset;
+  $("lesson").onclick = () => {
+    if (!tipUntil) drill = (drill + 1) % drills.length;
+    lesson();
+  };
   function impact(f, e) {
     const striker = players[f.slot],
       defender = players[e.slot];
@@ -734,6 +774,22 @@ async function boot() {
         ? striker.combo + 1
         : 1;
     striker.contact = clock;
+    if (side !== "guest")
+      recordHit(stats[f.slot], stats[e.slot], e.block, striker.combo);
+    if (practice && f.slot === 0) {
+      const trained = !e.block && drills[drill][0] === f.action;
+      if (trained) drill = (drill + 1) % drills.length;
+      const move = drills.find((row) => row[0] === f.action)?.[1] || "Strike";
+      $("lesson").textContent =
+        (trained ? "✓ " : "") +
+        move +
+        " · " +
+        (e.block
+          ? "Blocked"
+          : striker.combo + " hit" + (striker.combo === 1 ? "" : "s"));
+      $("lesson").classList.toggle("landed", trained);
+      tipUntil = clock + 0.86;
+    }
     if (striker.combo >= 2) {
       const el = $("combo" + f.slot);
       el.textContent = striker.combo + " HITS";
@@ -959,6 +1015,8 @@ async function boot() {
     document.body.classList.add("finished");
     $("msg").hidden = true;
     const mine = side === "guest" ? 1 : 0;
+    for (const name of ["hits", "best", "blocks"])
+      $("stat-" + name).textContent = stats[mine][name];
     $("winner").textContent = players[mine].wins === 2 ? "VICTORY" : "DEFEAT";
     $("score").textContent = players
       .map(
@@ -1035,6 +1093,7 @@ async function boot() {
     session?.send({ ...data, build: 61, name: me, gameId, vote: myVote });
   }
   function leave(reason = "") {
+    practice = false;
     run = null;
     $("exit").hidden = false;
     $("leaveBox").close();
@@ -1075,6 +1134,7 @@ async function boot() {
       stageNo,
       swap,
       p: players.map((f) => attrs.map((k) => f[k])),
+      stats: state === "result" ? stats : undefined,
       seconds,
       round,
       state,
@@ -1189,6 +1249,7 @@ async function boot() {
       state = d.state;
       if (state === "result") {
         theirVote = d.vote === true;
+        if (validStats(d.stats)) stats = d.stats;
         if (show) showResult();
       }
       shake = d.shake;
@@ -1357,6 +1418,8 @@ async function boot() {
     }
   }
   function reset(menu = false) {
+    if (round === 1 || menu) stats = [freshStats(), freshStats()];
+    $("training").hidden = !practice;
     fired = false;
     $("msg").classList.remove("salute", "crowned");
     cut = pulse = 0;
@@ -1394,6 +1457,12 @@ async function boot() {
         block: false,
         hit: false,
       });
+    if (practice) {
+      players[0].x = -0.68;
+      players[1].x = 0.68;
+      players[0].power = 100;
+      lesson();
+    }
     seconds = 60;
     freeze = shake = ai = ttl = 0;
     buffer = "";
@@ -1450,13 +1519,17 @@ async function boot() {
   }
   let decision = { dir: 0, guard: false, move: "" };
   function step(dt) {
-    seconds = Math.max(0, seconds - dt);
+    if (!practice) seconds = Math.max(0, seconds - dt);
+    else if (tipUntil && clock >= tipUntil) lesson();
     let [p, q] = players,
       dist = q.x - p.x;
     ai -= dt;
     const difficulty = run ? run.step : 2;
     if (!side && ai <= 0) {
-      decision = plan(q, p, dist, moves, difficulty);
+      decision =
+        practice && mode !== 2
+          ? { dir: 0, move: "", guard: mode === 1, delay: 0.2 }
+          : plan(q, p, dist, moves, difficulty);
       ai = decision.delay;
     }
     for (let f of players) {
@@ -1566,7 +1639,9 @@ async function boot() {
         e.age = 0;
       }
       impact(f, e);
-      e.x = clamp(e.x + f.dir * (e.block ? 0.12 : 0.38), -3.48, 3.48);
+      if (!practice || mode === 2)
+        e.x = clamp(e.x + f.dir * (e.block ? 0.12 : 0.38), -3.48, 3.48);
+      if (practice) p.power = 100;
       freeze = !e.hp
         ? 0.145
         : e.block
@@ -1578,7 +1653,7 @@ async function boot() {
     }
     if (seconds <= 0 || !p.hp || !q.hp) {
       let winner = p.hp === q.hp ? null : p.hp > q.hp ? p : q;
-      if (winner) winner.wins++;
+      if (winner && !practice) winner.wins++;
       players.forEach((f) => {
         if (!f.hp) {
           f.action = "down";
@@ -1591,6 +1666,11 @@ async function boot() {
       wait =
         winner?.wins === 2 ? (run?.final && winner === p ? 4.35 : 3.65) : 2.8;
       $("msg").hidden = false;
+      if (practice) {
+        wait = 1.5;
+        $("msg").textContent = "RESET";
+        return;
+      }
       $("msg").textContent = !winner
         ? "DRAW"
         : winner.wins === 2
@@ -1615,9 +1695,9 @@ async function boot() {
       $("e" + i).style.width = f.power + "%";
       $("w" + i).textContent = "◆".repeat(f.wins || 0);
     }
-    $("time").textContent = Math.ceil(seconds);
+    $("time").textContent = practice ? "∞" : Math.ceil(seconds);
     $("time").classList.toggle("urgent", seconds <= 10);
-    $("round").textContent = "ROUND " + round;
+    $("round").textContent = practice ? "TRAIN" : "ROUND " + round;
     $("nova").classList.toggle(
       "ready",
       players[side === "guest" ? 1 : 0].power === 100 ||
@@ -1627,6 +1707,7 @@ async function boot() {
   function press(k) {
     if (document.querySelector("dialog[open]") || $("loader") || stalled)
       return;
+    if (practice && k === "r") return trainingReset();
     if (side && k === "p") return;
     if (k === "escape") {
       askExit();
@@ -1867,7 +1948,8 @@ async function boot() {
               (f) => (f.age += (clock - victoryAt < 0.58 ? 0.24 : 1) / 120),
             );
             if ((wait -= 1 / 120) <= 0) {
-              if (players.some((f) => f.wins === 2)) {
+              if (practice) trainingReset();
+              else if (players.some((f) => f.wins === 2)) {
                 state = "result";
                 showResult();
                 if (side === "host") snap();
