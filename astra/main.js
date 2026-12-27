@@ -1,3 +1,4 @@
+import { command, airCombo } from "./controls.mjs";
 import { roster, fixture, resultOf, plan, pair, decode } from "./circuit.mjs";
 import { mixer } from "./audio";
 import * as T from "three";
@@ -179,6 +180,7 @@ async function boot() {
       nova: [0.85, 0.347, 38, 2.85],
       lunge: [0.555, 0.24, 16, 1.86],
       sweep: [0.645, 0.306, 19, 2.14],
+      hop: [0.66],
       evade: [0.48],
       hurt: [0.282],
       down: [1.12],
@@ -192,6 +194,7 @@ async function boot() {
     "upper",
     "nova",
     "evade",
+    "hop",
     "lunge",
     "sweep",
   ];
@@ -469,6 +472,8 @@ async function boot() {
     let blend = clip ? smooth(u / 0.23) * smooth((1 - u) / 0.25) : 0;
     if (action === "down") blend = smooth(u / 0.1);
     if (action === "hurt") blend = smooth(u / 0.14) * smooth((1 - u) / 0.27);
+    const air = action === "hop" ? clamp((u - 0.1) / 0.78) : 0;
+    const jumpArc = 4 * air * (1 - air);
     const dodge = action === "evade" ? s(pi * u) : 0,
       sweep = action === "sweep",
       strike = sweep;
@@ -508,6 +513,18 @@ async function boot() {
         base.slerp(planted, (1 - blend) * (1 - running * 0.76) * 0.94);
       }
       // Body-local +Z points toward the opponent before the pivot.
+      if (action === "hop") {
+        const tuck = Math.sin(pi * u);
+        if (name.endsWith("UpLeg"))
+          base.slerp(
+            raw.setFromAxisAngle(X, name.startsWith("Right") ? -0.94 : -0.61),
+            tuck,
+          );
+        if (name.endsWith("Leg") && !name.endsWith("UpLeg"))
+          base.slerp(raw.setFromAxisAngle(X, 0.84), tuck);
+        if (name.endsWith("Foot"))
+          base.slerp(raw.setFromAxisAngle(X, 0.35), tuck);
+      }
       if (dodge || sweep) {
         const bend = dodge || lift;
         if (name === "LeftUpLeg" || (dodge && name === "RightUpLeg"))
@@ -559,7 +576,8 @@ async function boot() {
       ].map((k) => bones[k]?.getWorldPosition(W).y ?? 5),
     );
     obj.position.y =
-      0.075 -
+      0.075 +
+      0.76 * jumpArc -
       low +
       (action === "jump" ? 0.54 * blend * s(pi * u) : 0) +
       (action === "back"
@@ -957,7 +975,7 @@ async function boot() {
     }, 2200);
   };
   function send(data) {
-    session?.send({ ...data, build: 6, name: me, gameId, vote: myVote });
+    session?.send({ ...data, build: 61, name: me, gameId, vote: myVote });
   }
   function leave(reason = "") {
     run = null;
@@ -1010,7 +1028,7 @@ async function boot() {
   }
   function data(d) {
     if (!d || typeof d !== "object") return;
-    if (d.build !== 6)
+    if (d.build !== 61)
       return leave(
         "Version mismatch. Both players should refresh the game and use a new invite.",
       );
@@ -1341,13 +1359,18 @@ async function boot() {
     reset();
   }
   function attack(f, a) {
-    if (
-      f.action ||
-      f.block ||
-      (a === "evade" && clock - f.dodgeAt < 1.1) ||
-      (a === "nova" && f.power < 100 && players[1 - f.slot].hp > 25)
-    )
+    if (airCombo(f, a)) {
+      f.action = f.lastMove = "jump";
+      f.age = Math.max(0.075, f.age);
+      audio.swing("jump", f.x);
       return;
+    }
+    if (f.action || f.block || (a === "evade" && clock - f.dodgeAt < 1.1))
+      return;
+    // Resolve on the host so touch, pad, keyboard and remote presses agree.
+    const opponent = players[1 - f.slot];
+    if (a === "nova" && f.power < 100 && opponent.hp > 25)
+      a = Math.abs(opponent.x - f.x) <= moves.upper[3] ? "upper" : "lunge";
     if (a === "nova") f.power = 0;
     if (
       a === "slash" &&
@@ -1383,7 +1406,12 @@ async function boot() {
           ? decision.dir
           : (Number(controls.has("d")) - Number(controls.has("a"))) * f.dir;
       if (f.action && (f.age += dt) >= moves[f.action][0]) f.action = "";
-      f.block = !f.action && (bot ? decision.guard : controls.has("l"));
+      f.block =
+        !f.action &&
+        (bot
+          ? decision.guard
+          : controls.has("l") &&
+            (f === q ? pending : ttl > 0 ? buffer : "") !== "evade");
       if (bot && !f.action && !f.block && decision.move) {
         attack(f, decision.move);
         decision.move = "";
@@ -1397,16 +1425,23 @@ async function boot() {
         side &&
         pending &&
         clock - previous < 0.2 &&
-        !q.action &&
+        (!q.action || airCombo(q, pending)) &&
         !q.block
       ) {
         attack(q, pending);
         pending = "";
       }
-      if (f === p && ttl > 0 && !p.action && !f.block) {
+      if (
+        f === p &&
+        ttl > 0 &&
+        (!p.action || airCombo(p, buffer)) &&
+        !f.block
+      ) {
         attack(f, buffer);
         ttl = 0;
       }
+      if (f.action === "hop")
+        f.x = clamp(f.x + d * f.dir * dt * 1.8, -3.48, 3.48);
       if (f.action || f.block) d = 0;
       f.guard += clamp(+f.block - f.guard, -dt * 10, dt * 10);
       f.walk += clamp(Math.abs(d) - f.walk, -dt * 10, dt * 10);
@@ -1450,7 +1485,7 @@ async function boot() {
         q.x - p.x > m[3] ||
         (e.action === "evade" && e.age > 0.045 && e.age < 0.285) ||
         (f.action === "sweep" &&
-          e.action === "jump" &&
+          (e.action === "jump" || e.action === "hop") &&
           e.age > 0.12 &&
           e.age < 0.62)
       )
@@ -1553,21 +1588,13 @@ async function boot() {
     }
     if (
       state !== "fight" ||
-      !["a", "d", "l", "i", "j", "k", "u", "o", "h"].includes(k)
+      !["a", "d", "w", "s", "l", "i", "j", "k", "u", "o", "h"].includes(k)
     )
       return;
     keys.add(k);
-    if ("jkiuoh".includes(k)) {
-      const forward = side === "guest" ? "a" : "d";
-      const backward = side === "guest" ? "d" : "a";
-      buffer = {
-        h: "evade",
-        j: keys.has(forward) ? "lunge" : keys.has(backward) ? "upper" : "slash",
-        k: keys.has(backward) ? "sweep" : "kick",
-        i: "nova",
-        u: "back",
-        o: "jump",
-      }[k];
+    const next = command(k, keys, side === "guest");
+    if (next) {
+      buffer = next;
       ttl = 0.21;
       sequence++;
     }
@@ -1603,20 +1630,33 @@ async function boot() {
   let drag = null,
     axis = 0,
     lastPad = new Set();
-  function steer(x) {
-    x = clamp(x, -1, 1);
-    knob.style.transform = "translateX(" + x * 51 + "%)";
-    let dir = x < -0.19 ? -1 : x > 0.19 ? 1 : 0;
-    if (axis === dir) return;
-    if (axis) keys.delete(axis === -1 ? "a" : "d");
-    axis = dir;
-    if (dir) press(dir < 0 ? "a" : "d");
-    else if (side === "guest") input();
+  let vertical = 0;
+  function steer(x, y = 0) {
+    const radius = Math.max(1, Math.hypot(x, y));
+    x /= radius;
+    y /= radius;
+    knob.style.transform = "translate(" + x * 51 + "%," + y * 51 + "%)";
+    const dir = Math.abs(x) > 0.29 ? Math.sign(x) : 0;
+    const v = Math.abs(y) > (vertical ? 0.32 : 0.48) ? Math.sign(y) : 0;
+    if (axis !== dir) {
+      if (axis) keys.delete(axis < 0 ? "a" : "d");
+      axis = dir;
+      if (dir) press(dir < 0 ? "a" : "d");
+      else if (side === "guest") input();
+    }
+    if (vertical !== v) {
+      if (vertical) keys.delete(vertical < 0 ? "w" : "s");
+      vertical = v;
+      if (v) press(v < 0 ? "w" : "s");
+    }
   }
   stick.onpointermove = (e) => {
     if (e.pointerId !== drag) return;
     const r = stick.getBoundingClientRect();
-    steer((e.clientX - r.left - r.width / 2) / (r.width * 0.32));
+    steer(
+      (e.clientX - r.left - r.width / 2) / (r.width * 0.32),
+      (e.clientY - r.top - r.height / 2) / (r.height * 0.32),
+    );
   };
   stick.onpointerdown = (e) => {
     if (drag !== null) return;
@@ -1649,15 +1689,20 @@ async function boot() {
         5: "o",
         6: "h",
         9: "p",
+        12: "w",
+        13: "s",
         14: "a",
         15: "d",
       };
       for (const [idx, k] of Object.entries(map))
         if (pad.buttons[idx]?.pressed) held.add(k);
+      if (Math.abs(pad.axes[1]) > 0.5) held.add(pad.axes[1] < 0 ? "w" : "s");
       if (Math.abs(pad.axes[0]) > 0.29) held.add(pad.axes[0] < 0 ? "a" : "d");
     }
     for (const k of lastPad) if (!held.has(k)) keys.delete(k);
-    for (const k of held)
+    for (const k of [...held].sort(
+      (a, b) => Number("wasd".includes(b)) - Number("wasd".includes(a)),
+    ))
       if (!lastPad.has(k)) {
         if (state === "result" && k === "j" && !stalled && !$("leaveBox").open)
           vote();
@@ -1675,7 +1720,7 @@ async function boot() {
     $("settings").showModal();
   };
   const legend = $("legend");
-  legend.innerHTML = "<div>Move <kbd>A / D</kbd></div>";
+  legend.innerHTML = "<div>Stick <kbd>W A S D</kbd></div>";
   for (const btn of document.querySelectorAll("[data-k]")) {
     const item = document.createElement("div");
     item.style.setProperty(
@@ -1808,11 +1853,11 @@ async function boot() {
     let h = Math.max(menu ? 4.78 : 4.6, (span + 3.2) / cam.aspect),
       z = h / 0.48;
     const airborne = players.some(
-      (f) => ["jump", "back"].includes(f.action) && f.age < 0.63,
+      (f) => ["jump", "back", "hop"].includes(f.action) && f.age < 0.63,
     );
     airCam +=
       ((airborne ? 1 : 0) - airCam) * (1 - Math.exp(-dt * (airborne ? 13 : 8)));
-    z *= 1 - 0.155 * cut + 0.072 * airCam;
+    z *= 1 - 0.155 * cut + 0.14 * airCam;
     viewX += (mid - viewX) * (1 - Math.exp(-dt * 13));
     viewZ += (z - viewZ) * (1 - Math.exp(-dt * 11));
     z = viewZ;
@@ -1822,7 +1867,7 @@ async function boot() {
       1.26 + z * 0.132,
       z,
     );
-    cam.lookAt(mid, menu ? 1.37 : 1.17 + 0.21 * cut + 0.31 * airCam, 0);
+    cam.lookAt(mid, menu ? 1.37 : 1.17 + 0.21 * cut + 0.56 * airCam, 0);
     R.render(scene, cam);
     requestAnimationFrame(frame);
   }

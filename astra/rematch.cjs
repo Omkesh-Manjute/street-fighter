@@ -61,7 +61,7 @@ async function run(browser) {
     );
     assert.deepEqual(
       await p.locator("[data-k]").allTextContents(),
-      Array(7).fill(""),
+      Array(4).fill(""),
     );
   }
   const arena = (p) => p.locator("body").getAttribute("data-arena");
