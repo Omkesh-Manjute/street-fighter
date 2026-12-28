@@ -6,6 +6,7 @@ export function duel({
   code,
   host,
   relayOnly,
+  waitForCup = false,
   ready,
   onConnect,
   onData,
@@ -209,7 +210,7 @@ export function duel({
       ws = null;
       relay.open = false;
       attempt++;
-      if (paired || announced || attempt <= 7)
+      if (paired || announced || waitForCup || attempt <= 7)
         retry = setTimeout(
           connect,
           Math.min(paired ? 2100 : 3600, attempt * 420) + Math.random() * 300,
@@ -231,7 +232,10 @@ export function duel({
   document.addEventListener("visibilitychange", restore);
   const heartbeat = setInterval(() => {
     const now = performance.now();
-    if (!paired && now - started > (host && announced ? 240000 : 24000))
+    if (
+      !paired &&
+      now - started > (waitForCup || (host && announced) ? 240000 : 24000)
+    )
       return onExit(
         host && announced
           ? "Invite expired. Make a new room."

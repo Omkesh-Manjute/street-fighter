@@ -120,7 +120,7 @@ export function mixer() {
       }
     },
     play,
-    swing(a, x) {
+    swing(a, x, id = 0) {
       play(
         a === "nova" ? "nova" : "air",
         a === "slash" ? 0.33 : 0.54,
@@ -129,7 +129,7 @@ export function mixer() {
           kick: 1.46,
           back: 0.91,
           jump: 1.08,
-          nova: 1.52,
+          nova: [1.52, 1.85, 0.86, 1.36, 1.68, 1.18, 0.95, 0.75][id],
           evade: 1.26,
           sweep: 1.17,
           lunge: 1.5,

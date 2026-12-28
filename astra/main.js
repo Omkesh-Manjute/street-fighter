@@ -1,4 +1,24 @@
 import {
+  powers,
+  duration,
+  airborne as powerAirborne,
+  attackPose,
+  advancePower,
+  powerContact,
+} from "./powers.mjs";
+import {
+  trials,
+  missions,
+  dailyIndex,
+  cleared,
+  readCareer,
+  saveCareer,
+  advanceCareer,
+  nextSeries,
+  getDate,
+  shareResult,
+} from "./season.mjs";
+import {
   drills,
   targetModes,
   freshStats,
@@ -22,6 +42,7 @@ const $ = (s) => document.getElementById(s),
   pi = Math.PI,
   s = Math.sin,
   c = Math.cos;
+const career = readCareer();
 document.body.prepend(R.domElement);
 function resize() {
   cam.aspect = innerWidth / innerHeight;
@@ -30,7 +51,7 @@ function resize() {
     Math.min(
       devicePixelRatio,
       Math.sqrt(2100000 / (innerWidth * innerHeight)),
-      1.55,
+      career.low ? 0.85 : 1.55,
     ),
   );
   R.setSize(innerWidth, innerHeight);
@@ -419,9 +440,12 @@ async function boot() {
       $(i ? "rightName" : "leftName").textContent = names[f.id];
       const button = $(i ? "p2" : "swap");
       button.textContent = names[f.id] + "  ›";
-      button.dataset.style = roster[f.id][4];
+      button.dataset.style = powers[f.id].label;
+      button.title = roster[f.id][2] + " · " + powers[f.id].label;
+      f.rings.forEach((r) => r.material.color.set(f.glow));
       button.style.setProperty("--hero", f.glow);
     });
+    styleFighters();
   }
   $("arena").onclick = () => select((stageNo + 1) % stages.length, swap);
   function cycle(i) {
@@ -472,6 +496,13 @@ async function boot() {
       state === "end" && f.wins === 2
         ? celebration(f.id, time - victoryAt)
         : null;
+    const superMove = action === "nova";
+    const castTime = superMove ? u * powers[f.id].length : 0;
+    if (superMove) {
+      const frame = attackPose(f.id, castTime);
+      action = frame.action;
+      u = frame.u;
+    }
     let clip =
       action === "jump"
         ? mocap.kick
@@ -479,9 +510,13 @@ async function boot() {
           ? f.alt
             ? mocap.jab
             : mocap.cross
-          : action === "nova"
+          : action === "heavy"
             ? mocap.heavy
-            : null;
+            : action === "jab"
+              ? mocap.jab
+              : action === "cross"
+                ? mocap.cross
+                : null;
     const key = captured[action];
     if (key) clip = combat[key];
     const idlePhase = (time * (0.41 + 0.013 * f.id) + 0.137 * f.id) % 1;
@@ -641,7 +676,11 @@ async function boot() {
       (win?.jump || 0) +
       0.76 * jumpArc -
       low +
-      (action === "jump" ? 0.54 * blend * s(pi * u) : 0) +
+      (superMove && f.id === 1
+        ? 0.67 * s(pi * clamp(castTime / 0.99))
+        : action === "jump"
+          ? 0.54 * blend * s(pi * u)
+          : 0) +
       (action === "back"
         ? 0.42 * Math.pow(Math.sin(Math.PI * clamp((u - 0.37) / 0.32)), 2)
         : 0) +
@@ -738,7 +777,12 @@ async function boot() {
   function lesson() {
     const [, label, pad, keys] = drills[drill];
     $("targetMode").textContent = targetModes[mode] + " ›";
-    $("lesson").textContent = label + "   " + pad + "   /   " + keys;
+    $("lesson").textContent =
+      (label === "Astra" ? signature[players[0].id] : label) +
+      "   " +
+      pad +
+      "   /   " +
+      keys;
     $("lesson").classList.remove("landed");
     tipUntil = 0;
   }
@@ -821,6 +865,8 @@ async function boot() {
                   : f.action === "jump"
                     ? 1.73
                     : 1.96;
+    if (f.action === "nova")
+      y = powers[f.id].hits[attackPose(f.id, f.age).idx][5];
     pulse = superhit ? 1 : 0.55;
     flare.color.set(e.block ? "#e4eeff" : f.glow);
     flare.position.set(x, y, 0.61);
@@ -836,6 +882,7 @@ async function boot() {
     }
   }
   function effects(dt) {
+    if (clock > introUntil) $("intro").hidden = true;
     pulse = Math.max(0, pulse - dt * 2.8);
     cut = Math.max(0, cut - dt * 0.78);
     flare.intensity = pulse ** 2 * 12;
@@ -900,6 +947,64 @@ async function boot() {
     trail.material.side = T.DoubleSide;
     trail.material.transparent = true;
     f.trail = trail;
+    f.rings = Array.from({ length: 3 }, (_, n) => {
+      const band = new T.Mesh(
+        new T.RingGeometry(0.93 + n * 0.014, 1, 48),
+        new T.MeshBasicMaterial({
+          color: f.glow,
+          transparent: true,
+          depthWrite: false,
+          side: T.DoubleSide,
+          blending: T.AdditiveBlending,
+        }),
+      );
+      band.visible = false;
+      scene.add(band);
+      return band;
+    });
+  }
+  function castEffects(f, enemy) {
+    const t = f.age,
+      dir = f.dir;
+    f.rings.forEach((r, n) => {
+      r.visible = false;
+      if (f.action !== "nova" || (career.low && n > 0)) return;
+      const power = powers[f.id];
+      const { idx } = attackPose(f.id, t);
+      const [, at, , , , height] = power.hits[idx];
+      const phase = t - at - 0.044 * n;
+      const wave = f.id === 6,
+        gravity = f.id === 2;
+      let u = wave
+        ? phase / 0.465
+        : gravity
+          ? (t - 0.045 * n) / 0.49
+          : (phase + 0.23) / 0.46;
+      if (u < 0 || u >= 1) return;
+      const radius = wave
+        ? 0.3 + 0.64 * u
+        : gravity
+          ? 1.14 - 0.94 * u
+          : 0.2 + 1.05 * u;
+      const dx = wave
+        ? 4.65 * u
+        : gravity
+          ? Math.min(3.35, Math.abs(f.x - enemy.x)) * (1 - u)
+          : 0.52 + 0.76 * u;
+      r.visible = true;
+      r.position.set(
+        f.x + dir * dx,
+        wave ? 0.34 : gravity ? 0.75 : height,
+        0.4,
+      );
+      r.material.opacity = Math.sin(u * pi) * (0.92 - 0.18 * n);
+      r.scale.set(
+        radius * (wave ? 0.46 : 1),
+        radius * (f.id === 3 ? 0.48 : 1),
+        1,
+      );
+      r.rotation.set(gravity || f.id === 5 ? 1.22 : 0, 0, dir * (u - 0.5));
+    });
   }
   let session,
     side = "",
@@ -918,10 +1023,20 @@ async function boot() {
     myVote = false,
     theirVote = false;
   function resetVotes() {
+    counted = false;
     myVote = theirVote = false;
     $("result").hidden = true;
     document.body.classList.remove("finished");
   }
+  let fair = false,
+    boss = false,
+    counted = false,
+    introUntil = 0;
+  let trial = {},
+    series = [0, 0],
+    card = null,
+    matchRewards = "",
+    lastSeries = null;
   let run = null,
     saved = null;
   const saveKey = "astra.tournament.v1";
@@ -950,7 +1065,7 @@ async function boot() {
     $("meet").style.color = roster[opponent][1];
     $("tourArena").textContent =
       stages[stage] + "  ·  " + roster[opponent][4].toUpperCase();
-    $("tip").textContent = roster[opponent][6];
+    $("tip").textContent = trials[step] + " · " + roster[opponent][6];
     $("path").replaceChildren();
     for (let i = 0; i < total; i++) {
       const node = document.createElement("span");
@@ -990,7 +1105,7 @@ async function boot() {
       run = resultOf(run, players[0].wins === 2);
       if (!run) return leave();
       select(run.stage, pair(run.hero, run.opponent));
-    } else select((stageNo + 1) % stages.length, swap);
+    } else if (!boss) select((stageNo + 1) % stages.length, swap);
     resetVotes();
     remote.clear();
     players.forEach((f) => {
@@ -1003,6 +1118,9 @@ async function boot() {
     if (side === "host") snap();
   }
   function showResult() {
+    const firstResult = !counted;
+    counted = true;
+    $("replay").hidden = tape.length < 2;
     if ($("result").hidden)
       audio.play(
         "round",
@@ -1027,7 +1145,9 @@ async function boot() {
               ? rival || names[f.id]
               : run
                 ? names[f.id]
-                : "CPU") +
+                : boss
+                  ? "ECLIPSE"
+                  : "CPU") +
           "  " +
           f.wins,
       )
@@ -1061,9 +1181,103 @@ async function boot() {
       $("again").textContent = next ? (won ? "Next fight" : "Retry") : "Finish";
       $("exit").hidden = !next;
     }
+    if (cup) {
+      const win = players[mine].wins === 2;
+      $("match").textContent = cup.isFinal
+        ? "ASTRA CUP · FINAL"
+        : "ASTRA CUP · SEMI " + (cup.seat < 2 ? "A" : "B");
+      if (cup.isFinal && win) $("winner").textContent = "CHAMPION";
+      $("vote").textContent =
+        win && !cup.isFinal
+          ? "Meet the other winner in the final"
+          : "Cup match complete";
+      $("again").textContent = win && !cup.isFinal ? "Join final" : "Finish";
+      $("exit").hidden = true;
+    }
+    if (firstResult) {
+      const win = players[mine].wins === 2;
+      if (!cup && side === "host") series = nextSeries(series, win ? 0 : 1);
+      if (side && !cup) {
+        lastSeries = {
+          names: [
+            me || names[players[mine].id],
+            rival || names[players[1 - mine].id],
+          ],
+          score: [series[mine], series[1 - mine]],
+        };
+        try {
+          localStorage.setItem("astra.lastSeries", JSON.stringify(lastSeries));
+        } catch {}
+      }
+      const star =
+        run && cleared(run.step, { ...trial, best: stats[0].best, win });
+      const gains = advanceCareer(
+        career,
+        players[mine].id,
+        win,
+        stats[mine],
+        run?.step,
+        star,
+        getDate(),
+      );
+      saveCareer(career);
+      matchRewards = gains.join(" · ");
+      const score =
+        side && !cup
+          ? "Series " + series[mine] + " – " + series[1 - mine]
+          : players[mine].wins + " – " + players[1 - mine].wins;
+      card = null;
+      $("shareWin").disabled = true;
+      const ticket = ++shareTicket;
+      shareResult({
+        name: me || names[players[mine].id],
+        hero: names[players[mine].id],
+        score,
+        title: $("winner").textContent,
+        arena: stages[stageNo],
+        ...stats[mine],
+      })
+        .then((file) => {
+          if (ticket === shareTicket) {
+            card = file;
+            $("shareWin").disabled = false;
+          }
+        })
+        .catch(() => {
+          $("shareWin").disabled = false;
+        });
+      $("shareWin").textContent = "Share";
+    }
+    if (side && !cup && series.some((n) => n === 3) && !myVote && !theirVote) {
+      $("vote").textContent =
+        (series[mine] === 3 ? "Series won" : "Series lost") +
+        " · Play another series?";
+      $("again").textContent = "Rematch";
+    }
+    const tally =
+      side && !cup
+        ? (series.some((n) => n === 3) ? "Series final" : "Best of 5") +
+          " · " +
+          series[mine] +
+          " – " +
+          series[1 - mine]
+        : "";
+    $("rewards").textContent = [tally, matchRewards]
+      .filter(Boolean)
+      .join("  /  ");
   }
   function vote() {
     if (stalled || state !== "result" || myVote) return;
+    if (cup) {
+      if (cup.isFinal || players[side === "guest" ? 1 : 0].wins !== 2)
+        return leave();
+      const next = { ...cup, isFinal: true };
+      leave();
+      cup = next;
+      showLobby();
+      openRoom(cupHost());
+      return;
+    }
     if (!side) return restart();
     myVote = true;
     if (side === "host" && theirVote) return restart();
@@ -1071,9 +1285,45 @@ async function boot() {
     if (side === "host") snap();
     else input();
   }
+  let shareTicket = 0;
+  $("shareWin").onclick = async () => {
+    const url =
+      location.protocol === "file:"
+        ? "https://street-fighter-gamma.vercel.app/astra.html"
+        : location.origin + location.pathname;
+    const text = "Challenge me in Astra Arena! " + url;
+    try {
+      if (card && navigator.share && navigator.canShare?.({ files: [card] })) {
+        try {
+          await navigator.share({ text, files: [card] });
+          return;
+        } catch (err) {
+          if (err.name === "AbortError") return;
+        }
+      }
+      if (card) {
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(card);
+        a.download = card.name;
+        document.body.append(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+        $("shareWin").textContent = "WhatsApp";
+        card = null;
+      } else
+        window.open(
+          "https://wa.me/?text=" + encodeURIComponent(text),
+          "_blank",
+          "noopener",
+        );
+    } catch (err) {
+      if (err.name !== "AbortError") $("shareWin").textContent = "Retry share";
+    }
+  };
   $("again").onclick = vote;
   function askExit() {
-    if (!side) return leave();
+    if (!side || (cup && state === "result")) return leave();
     keys.clear();
     if (!$("leaveBox").open) $("leaveBox").showModal();
   }
@@ -1090,9 +1340,10 @@ async function boot() {
     }, 2200);
   };
   function send(data) {
-    session?.send({ ...data, build: 61, name: me, gameId, vote: myVote });
+    session?.send({ ...data, build: 7, name: me, gameId, vote: myVote });
   }
   function leave(reason = "") {
+    cup = null;
     practice = false;
     run = null;
     $("exit").hidden = false;
@@ -1135,6 +1386,8 @@ async function boot() {
       swap,
       p: players.map((f) => attrs.map((k) => f[k])),
       stats: state === "result" ? stats : undefined,
+      series,
+      fair,
       seconds,
       round,
       state,
@@ -1145,7 +1398,7 @@ async function boot() {
   }
   function data(d) {
     if (!d || typeof d !== "object") return;
-    if (d.build !== 61)
+    if (d.build !== 7)
       return leave(
         "Version mismatch. Both players should refresh the game and use a new invite.",
       );
@@ -1155,7 +1408,7 @@ async function boot() {
       if (!Array.isArray(d.keys) || !Number.isSafeInteger(d.sequence)) return;
       if (d.gameId !== gameId) return;
       if (state === "result") {
-        if (d.vote === true && !theirVote) {
+        if (!cup && d.vote === true && !theirVote) {
           theirVote = true;
           if (myVote) return restart();
           showResult();
@@ -1194,6 +1447,7 @@ async function boot() {
       )
         return;
       if (d.gameId === gameId && d.round > round) {
+        tape = [];
         keys.clear();
         steer(0);
         buffer = "";
@@ -1213,8 +1467,10 @@ async function boot() {
           f.target = f.x;
         });
       }
+      fair = d.fair === true;
       select(d.stageNo, d.swap);
-      $("role").textContent = "YOU · " + names[players[1].id];
+      $("role").textContent =
+        (fair ? "EQUAL · " : "YOU · ") + names[players[1].id];
       for (let i = 0; i < 2; i++) {
         let f = players[i],
           v = d.p[i];
@@ -1234,7 +1490,7 @@ async function boot() {
           (f.action !== v[3] || f.age - v[4] > 0.18) &&
           attacks.includes(v[3])
         )
-          audio.swing(v[3], f.x);
+          audio.swing(v[3], f.x, f.id);
         attrs.forEach((k, j) => {
           if (k === "x") f.target = v[j];
           else f[k] = v[j];
@@ -1250,6 +1506,12 @@ async function boot() {
       if (state === "result") {
         theirVote = d.vote === true;
         if (validStats(d.stats)) stats = d.stats;
+        if (
+          Array.isArray(d.series) &&
+          d.series.length === 2 &&
+          d.series.every((v) => Number.isInteger(v) && v >= 0 && v <= 3)
+        )
+          series = d.series;
         if (show) showResult();
       }
       shake = d.shake;
@@ -1291,13 +1553,98 @@ async function boot() {
     if (location.hash.startsWith("#duel="))
       history.replaceState(null, "", location.pathname + location.search);
   }
+  const query = new URLSearchParams(location.hash.slice(1));
+  let cup =
+    invite &&
+    /^[123]$/.test(query.get("seat")) &&
+    /^[A-Z2-9]{8}$/.test(query.get("final") || "")
+      ? {
+          seat: Number(query.get("seat")),
+          semi: invite,
+          final: query.get("final"),
+          isFinal: false,
+        }
+      : null;
+  const roomCode = () =>
+    Array.from(
+      crypto.getRandomValues(new Uint8Array(8)),
+      (n) => "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"[n % 32],
+    ).join("");
+  const cupHost = () => (cup.isFinal ? cup.seat < 2 : cup.seat % 2 === 0);
+  function cupLobby() {
+    $("routeChoice").hidden =
+      $("host").hidden =
+      $("ruleLine").hidden =
+      $("room").hidden =
+        true;
+    $("invitation").hidden = false;
+    $("invitation").textContent =
+      (cup.isFinal ? "Cup final" : "Semi " + (cup.seat < 2 ? "A" : "B")) +
+      " · " +
+      (cupHost() ? "Left" : "Right") +
+      " · Equal stats";
+    $("join").textContent = cup.isFinal ? "Join final" : "Join semi";
+    say("Both players must join. Winners advance to the final.");
+  }
+  $("cupStart").onclick = () => {
+    const semiB = roomCode();
+    cup = { semi: roomCode(), seat: 0, final: roomCode(), isFinal: false };
+    cupLobby();
+    const links = $("cupLinks");
+    links.replaceChildren();
+    links.hidden = false;
+    for (let seat = 1; seat <= 3; seat++) {
+      const url =
+        location.origin +
+        location.pathname +
+        "#duel=" +
+        (seat === 1 ? cup.semi : semiB) +
+        "&seat=" +
+        seat +
+        "&final=" +
+        cup.final +
+        "&relay=1";
+      const link = document.createElement("a"),
+        copy = document.createElement("button"),
+        row = document.createElement("p");
+      const label = ["", "A · Right", "B · Left", "B · Right"][seat];
+      link.textContent = label + " ↗";
+      link.href =
+        "https://wa.me/?text=" +
+        encodeURIComponent("Astra Cup — " + label + "  " + url);
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      copy.textContent = "Copy";
+      copy.onclick = async () => {
+        try {
+          await navigator.clipboard.writeText(url);
+          copy.textContent = "Copied";
+        } catch {
+          const input = document.createElement("input");
+          input.readOnly = true;
+          input.value = url;
+          row.append(input);
+          input.select();
+        }
+      };
+      row.append(link, copy);
+      links.append(row);
+    }
+    say(
+      "Send one private link per friend. Tap a seat for WhatsApp. Then join semi A.",
+    );
+  };
   function showLobby() {
+    $("cupLinks").hidden = true;
+    $("cupStart").hidden = location.protocol === "file:";
+    $("invitation").textContent = "Invitation received";
     $("player").value = me;
     $("routeChoice").hidden = location.protocol === "file:";
     $("onlyRelay").checked = new URLSearchParams(location.hash.slice(1)).has(
       "relay",
     );
     $("onlyRelay").disabled = false;
+    $("ruleLine").hidden = !!invite;
     $("room").value = invite;
     $("host").hidden = $("room").hidden = $("invitation").hidden = false;
     $("host").hidden = $("room").hidden = !!invite;
@@ -1311,17 +1658,18 @@ async function boot() {
         ? "Confirm your name and join your friend."
         : "Start a room to invite a friend or enter their code.",
     );
+    if (cup) cupLobby();
     $("lobby").showModal();
   }
   function openRoom(host) {
     if (session) return;
-    const alphabet = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
-    const code = host
-      ? Array.from(
-          crypto.getRandomValues(new Uint8Array(8)),
-          (n) => alphabet[n % 32],
-        ).join("")
-      : $("room").value.trim().toUpperCase();
+    const code = cup
+      ? cup.isFinal
+        ? cup.final
+        : cup.semi
+      : host
+        ? roomCode()
+        : $("room").value.trim().toUpperCase();
     if (!/^[A-Z2-9]{8}$/.test(code))
       return say("Enter the eight-character code.");
     setName($("player").value);
@@ -1329,14 +1677,22 @@ async function boot() {
     $("player").disabled = true;
     $("actions").hidden = true;
     say("Connecting…");
-    const relayOnly = $("onlyRelay").checked;
+    const relayOnly = !!cup || $("onlyRelay").checked;
+    $("ruleLine").hidden = true;
+    $("cupLinks").hidden = true;
+    if (cup)
+      say(
+        "Waiting for the other " + (cup.isFinal ? "finalist" : "player") + "…",
+      );
     $("onlyRelay").disabled = true;
+    series = [0, 0];
+    fair = !!cup || (host && $("fair").checked);
     session = duel({
       code,
       host,
       relayOnly,
       ready() {
-        if (!host || side) return;
+        if (!host || side || cup) return;
         const link =
           (location.protocol === "file:"
             ? "https://street-fighter-gamma.vercel.app/astra.html"
@@ -1382,13 +1738,21 @@ async function boot() {
       onPing(text) {
         $("ping").textContent = text;
       },
-      onExit: leave,
+      waitForCup: !!cup,
+      onExit(reason) {
+        if (cup && state === "result") return;
+        const retry = cup && !side ? cup : null;
+        leave();
+        cup = retry;
+        showLobby();
+        say(reason);
+      },
       onData: data,
     });
   }
   $("friend").onclick = showLobby;
   $("host").onclick = () => openRoom(true);
-  $("join").onclick = () => openRoom(false);
+  $("join").onclick = () => openRoom(cup ? cupHost() : false);
   $("close").onclick = () => {
     clearInvite();
     leave();
@@ -1401,7 +1765,7 @@ async function boot() {
   let stalled = false;
   function network(now) {
     if (!side) return;
-    const disconnected = now - seen > 2100;
+    const disconnected = !(cup && state === "result") && now - seen > 2100;
     if (disconnected !== stalled) {
       stalled = disconnected;
       $("recover").hidden = !stalled;
@@ -1418,16 +1782,43 @@ async function boot() {
     }
   }
   function reset(menu = false) {
-    if (round === 1 || menu) stats = [freshStats(), freshStats()];
+    if (round === 1 || menu) {
+      stats = [freshStats(), freshStats()];
+      trial = { first: null, counter: false, fast: false };
+    }
+    trial.rage = false;
+    trial.pulseAt = 50;
+    stopReplay();
+    tape = [];
+    if (menu) {
+      boss = false;
+      fair = false;
+    }
+    styleFighters();
+    $("intro").hidden = menu || practice || !!side || round !== 1;
+    $("intro").firstElementChild.textContent = run
+      ? trials[run.step]
+      : boss
+        ? "ECLIPSE  ·  Jump the pulse every 10s"
+        : players
+            .map((f) => names[f.id] + " · " + signature[f.id])
+            .join("    vs    ");
+    introUntil = clock + 2.3;
     $("training").hidden = !practice;
     fired = false;
     $("msg").classList.remove("salute", "crowned");
     cut = pulse = 0;
-    $("stageTag").hidden = !run || menu;
+    $("stageTag").classList.remove("warning");
+    $("stageTag").hidden = (!run && !boss) || menu;
     if (run)
       $("stageTag").textContent = run.final
         ? "FINAL"
-        : "FIGHT " + (run.step + 1) + " / " + run.total;
+        : run.step +
+          1 +
+          " / " +
+          run.total +
+          " · " +
+          trials[run.step].split(" · ")[0];
     $("tournament").textContent =
       saved && saved.step
         ? "RESUME   •   " + (saved.step + 1) + "/" + saved.total
@@ -1438,6 +1829,9 @@ async function boot() {
     $("pause").textContent = "Ⅱ";
     for (let f of players)
       Object.assign(f, {
+        repeatMove: "",
+        repeatCount: 0,
+        part: 0,
         combo: 0,
         contact: -12,
         lastMove: "",
@@ -1463,6 +1857,7 @@ async function boot() {
       players[0].power = 100;
       lesson();
     }
+    if (run?.step === 4) players[0].hp = 50;
     seconds = 60;
     freeze = shake = ai = ttl = 0;
     buffer = "";
@@ -1471,6 +1866,7 @@ async function boot() {
     steer(0);
     state = menu ? "menu" : "fight";
     document.body.className = state;
+    if (!menu) controlsLayout();
     $("msg").hidden = true;
     for (let n = 0; n < 2; n++)
       $("combo" + n)
@@ -1500,7 +1896,10 @@ async function boot() {
     const opponent = players[1 - f.slot];
     if (a === "nova" && f.power < 100 && opponent.hp > 25)
       a = Math.abs(opponent.x - f.x) <= moves.upper[3] ? "upper" : "lunge";
-    if (a === "nova") f.power = 0;
+    if (a === "nova") {
+      f.power = practice && f.slot === 0 ? 100 : 0;
+      f.part = 0;
+    }
     if (
       a === "slash" &&
       f.lastMove === "slash" &&
@@ -1508,6 +1907,8 @@ async function boot() {
       Math.abs(f.x - players[1 - f.slot].x) < 1.55
     )
       a = "elbow";
+    f.repeatCount = f.repeatMove === a ? f.repeatCount + 1 : 1;
+    f.repeatMove = a;
     f.lastMove = a;
     if (a === "evade") f.dodgeAt = clock;
     f.alt = a === "slash" && clock - (f.lastStrike ?? -10) < 0.89 && !f.alt;
@@ -1515,7 +1916,7 @@ async function boot() {
     f.action = a;
     f.age = 0;
     f.hit = false;
-    audio.swing(a, f.x);
+    audio.swing(a, f.x, f.id);
   }
   let decision = { dir: 0, guard: false, move: "" };
   function step(dt) {
@@ -1524,12 +1925,49 @@ async function boot() {
     let [p, q] = players,
       dist = q.x - p.x;
     ai -= dt;
-    const difficulty = run ? run.step : 2;
+    const enraged = (boss || run?.final) && q.hp <= 50;
+    const difficulty = boss ? 6 : run ? run.step : career.level;
+    if (boss) {
+      const phase = seconds - trial.pulseAt;
+      $("stageTag").textContent =
+        phase < 1.6 ? "JUMP · PULSE" : "ECLIPSE" + (enraged ? " · RAGE" : "");
+      $("stageTag").classList.toggle("warning", phase < 1.6);
+      if (seconds <= trial.pulseAt && seconds > 0) {
+        trial.pulseAt -= 10;
+        for (const f of players) {
+          burst(f.x, 0.15, "#ff6038", 18);
+          if (
+            !powerAirborne(f) &&
+            !(["jump", "hop"].includes(f.action) && f.age > 0.1 && f.age < 0.6)
+          )
+            f.hp = Math.max(0, f.hp - 9);
+        }
+        shake = 0.15;
+      }
+    }
     if (!side && ai <= 0) {
       decision =
         practice && mode !== 2
           ? { dir: 0, move: "", guard: mode === 1, delay: 0.2 }
           : plan(q, p, dist, moves, difficulty);
+      if (
+        run?.step === 5 &&
+        p.action &&
+        p.action === p.repeatMove &&
+        p.repeatCount >= 2 &&
+        !p.hit &&
+        Math.random() < 0.8
+      )
+        decision = { dir: 0, guard: true, move: "", delay: 0.35 };
+      if (enraged) {
+        decision.delay *= 0.68;
+        if (!trial.rage) {
+          q.power = 100;
+          trial.rage = true;
+          $("stageTag").textContent = "FINAL · RAGE";
+          burst(q.x, 1.2, q.glow, 30);
+        }
+      }
       ai = decision.delay;
     }
     for (let f of players) {
@@ -1538,7 +1976,7 @@ async function boot() {
         d = bot
           ? decision.dir
           : (Number(controls.has("d")) - Number(controls.has("a"))) * f.dir;
-      if (f.action && (f.age += dt) >= moves[f.action][0]) f.action = "";
+      if (f.action && (f.age += dt) >= duration(f, moves)) f.action = "";
       f.block =
         !f.action &&
         (bot
@@ -1550,7 +1988,7 @@ async function boot() {
         decision.move = "";
         ai = Math.max(
           ai,
-          moves[f.action]?.[0] + 0.23 - 0.035 * difficulty || 0.16,
+          duration(f, moves) + 0.23 - 0.035 * difficulty || 0.16,
         );
       }
       if (
@@ -1583,7 +2021,7 @@ async function boot() {
           dt *
             d *
             f.dir *
-            (bot ? 1.38 + difficulty * 0.18 : f.id === 1 ? 3.18 : 2.8),
+            (bot ? 1.38 + difficulty * 0.18 : !fair && f.id === 1 ? 3.18 : 2.8),
         -3.48,
         3.48,
       );
@@ -1599,8 +2037,7 @@ async function boot() {
         f.x += f.dir * dt * 1.53;
       if (f.action === "jump" && f.age > 0.13 && f.age < 0.39 && dist > 1.42)
         f.x += f.dir * dt * 2.5;
-      if (f.action === "nova" && f.age < 0.29 && dist > 1.35)
-        f.x += f.dir * dt * 3;
+      if (f.action === "nova") advancePower(f, f === p ? q : p, dist, dt);
     }
     ttl -= dt;
     let gap = 1.09 - (q.x - p.x);
@@ -1612,35 +2049,51 @@ async function boot() {
     for (let f of players) {
       let e = f === p ? q : p,
         m = moves[f.action];
-      if (!m || f.hit || !(f.age >= m[1])) continue;
-      f.hit = true;
+      if (!m || f.hit) continue;
+      const special = f.action === "nova";
+      const contact = special ? powerContact(f, q.x - p.x) : null;
+      if (special ? !contact : !(f.age >= m[1])) continue;
+      if (!special) f.hit = true;
       if (
-        q.x - p.x > m[3] ||
+        q.x - p.x > (contact?.range ?? m[3]) ||
         (e.action === "evade" && e.age > 0.045 && e.age < 0.285) ||
-        (f.action === "sweep" &&
-          (e.action === "jump" || e.action === "hop") &&
-          e.age > 0.12 &&
-          e.age < 0.62)
+        ((contact?.low || f.action === "sweep") &&
+          (powerAirborne(e) ||
+            ((e.action === "jump" || e.action === "hop") &&
+              e.age > 0.12 &&
+              e.age < 0.62)))
       )
         continue;
+      if (contact?.breaks) e.block = false;
       let dmg = e.block
         ? 2
-        : m[2] +
-          (f.action === "slash" && f.id === 2
-            ? 2
-            : ["kick", "jump", "back", "sweep"].includes(f.action) && f.id === 3
-              ? 3
-              : 0);
+        : (contact?.dmg ??
+          m[2] +
+            (!fair && f.action === "slash" && f.id === 2
+              ? 2
+              : ["kick", "jump", "back", "sweep"].includes(f.action) &&
+                  !fair &&
+                  f.id === 3
+                ? 3
+                : 0));
+      if (!e.block && contact?.drain)
+        f.hp = Math.min(100, f.hp + Math.min(e.hp, contact.drain));
       e.hp = Math.max(0, e.hp - dmg);
       e.power = Math.min(100, e.power + dmg);
-      f.power = Math.min(100, f.power + (f.id === 0 ? 21 : 16));
+      f.power = Math.min(100, f.power + (!fair && f.id === 0 ? 21 : 16));
       if (!e.block) {
         e.action = "hurt";
         e.age = 0;
       }
+      if (!e.block && trial.first === null) trial.first = f === p;
+      if (f === p && !e.block && stats[0].blocks >= 3) trial.counter = true;
       impact(f, e);
       if (!practice || mode === 2)
-        e.x = clamp(e.x + f.dir * (e.block ? 0.12 : 0.38), -3.48, 3.48);
+        e.x = clamp(
+          e.x + f.dir * (e.block ? 0.12 : (contact?.push ?? 0.38)),
+          -3.48,
+          3.48,
+        );
       if (practice) p.power = 100;
       freeze = !e.hp
         ? 0.145
@@ -1653,6 +2106,7 @@ async function boot() {
     }
     if (seconds <= 0 || !p.hp || !q.hp) {
       let winner = p.hp === q.hp ? null : p.hp > q.hp ? p : q;
+      if (winner === p && seconds >= 30) trial.fast = true;
       if (winner && !practice) winner.wins++;
       players.forEach((f) => {
         if (!f.hp) {
@@ -1684,7 +2138,15 @@ async function boot() {
     for (let f of players) {
       let i = f.slot ?? f.id;
       const mine = i === (side === "guest" ? 1 : 0);
-      const player = mine ? me : side ? rival : run ? "" : "CPU";
+      const player = mine
+        ? me
+        : side
+          ? rival
+          : run
+            ? ""
+            : boss
+              ? "ECLIPSE"
+              : "CPU";
       const tag = $(i ? "rightName" : "leftName");
       const display = player || names[f.id];
       if (tag.textContent !== display) tag.textContent = display;
@@ -1879,6 +2341,174 @@ async function boot() {
     item.append(shortcut);
     legend.append(item);
   }
+  const palette = [0xffffff, 0x85dbff, 0xff986e, 0xe9acff];
+  const originals = new WeakMap();
+  function styleFighters() {
+    for (const f of players) {
+      if (!f.skin) continue;
+      const local = f.slot === (side === "guest" ? 1 : 0);
+      const tint = new T.Color(
+        local ? palette[career.skin] : boss ? 0xff4141 : 0xffffff,
+      );
+      f.skin.obj.traverse((node) => {
+        if (!node.isMesh) return;
+        for (const m of [node.material].flat()) {
+          if (!m?.color) continue;
+          if (!originals.has(m)) originals.set(m, m.color.clone());
+          m.color.copy(originals.get(m)).multiply(tint);
+        }
+      });
+    }
+  }
+  function controlsLayout() {
+    const nav = document.querySelector("nav"),
+      stick = $("stick"),
+      pad = nav.querySelector(".pad");
+    const inset = Math.min(4 + career.reach, 12);
+    nav.style.paddingInline =
+      "max(" +
+      inset +
+      "vw, env(safe-area-inset-left), env(safe-area-inset-right))";
+    nav.style.flexDirection = career.flip ? "row-reverse" : "row";
+    const limit =
+      (innerWidth - 2 * parseFloat(getComputedStyle(nav).paddingLeft) - 8) /
+      (stick.offsetWidth + pad.offsetWidth);
+    const scale = Math.min(career.scale / 100, limit || 1);
+    for (const el of [stick, pad]) {
+      el.style.transformOrigin =
+        ((el === stick) !== career.flip ? "left" : "right") + " bottom";
+      el.style.transform = "scale(" + scale + ")";
+    }
+  }
+  addEventListener("resize", controlsLayout);
+  for (const key of ["level", "skin", "scale", "reach", "flip", "low"]) {
+    const el = $(key),
+      flag = el.type === "checkbox";
+    el[flag ? "checked" : "value"] = career[key];
+    el.oninput = () => {
+      career[key] = flag ? el.checked : +el.value;
+      saveCareer(career);
+      if (key === "low") resize();
+      if (key === "skin") styleFighters();
+      controlsLayout();
+    };
+  }
+  $("hubOpen").onclick = () => {
+    $("careerInfo").textContent =
+      career.wins +
+      " wins  ·  " +
+      career.crowns +
+      " crowns  ·  " +
+      career.stars.length +
+      "/7 trial stars";
+    const today = getDate();
+    $("daily").textContent =
+      (career.lastDay === today ? "✓ " : "Daily · ") +
+      missions[dailyIndex(today)] +
+      "  ·  " +
+      career.days +
+      " completed";
+    $("medals").textContent =
+      "Medals · " +
+      (career.medals.map((id) => names[id]).join(", ") ||
+        "Win with each fighter to collect a medal");
+    try {
+      lastSeries =
+        JSON.parse(localStorage.getItem("astra.lastSeries")) || lastSeries;
+    } catch {}
+    $("lastSet").textContent =
+      lastSeries &&
+      Array.isArray(lastSeries.names) &&
+      Array.isArray(lastSeries.score)
+        ? "Last series · " +
+          lastSeries.names
+            .map((name, i) => name + " " + lastSeries.score[i])
+            .join("  –  ")
+        : "";
+    $("boss").disabled = !career.crowns;
+    $("boss").textContent = career.crowns
+      ? "Fight Eclipse"
+      : "Secret rival · 1 crown";
+    [true, career.wins >= 1, career.wins >= 3, career.crowns >= 1].forEach(
+      (ok, i) => ($("skin").options[i].disabled = !ok),
+    );
+    $("hub").showModal();
+    $("hub").scrollTop = 0;
+  };
+  const tips = [
+    "Guard the rush",
+    "Block both kicks",
+    "Guard to resist the pull",
+    "Dodge the spin",
+    "Hold guard through all three",
+    "Jump to prevent the drain",
+    "Jump over the wave",
+    "Dodge before impact",
+  ];
+  powers.forEach((spec, i) => {
+    const item = document.createElement("p");
+    item.textContent = names[i] + " · " + spec.label + " — " + tips[i];
+    $("powerList").append(item);
+  });
+  $("doneHub").onclick = () => $("hub").close();
+  $("randomPair").onclick = () => {
+    select(stageNo, (swap + 1 + Math.floor(Math.random() * 55)) % 56);
+    $("hub").close();
+  };
+  $("boss").onclick = () => {
+    if (!career.crowns) return;
+    $("hub").close();
+    boss = true;
+    const hero = players[0].id;
+    select(2, pair(hero, hero === 5 ? 2 : 5));
+    start();
+  };
+  let tape = [],
+    replayAt = null;
+  function stopReplay() {
+    if (replayAt === null) return;
+    replayAt = null;
+    document.body.classList.remove("replaying");
+    $("skipReplay").hidden = true;
+    players.forEach((f) => (f.initialized = false));
+  }
+  $("skipReplay").onclick = stopReplay;
+  $("replay").onclick = () => {
+    if (state !== "result" || tape.length < 2) return;
+    replayAt = performance.now();
+    document.body.classList.add("replaying");
+    $("skipReplay").hidden = false;
+  };
+  function replayFrame(now, dt) {
+    const t = tape[0].at + (now - replayAt) * 0.55;
+    const sample = tape.find((frame) => frame.at >= t);
+    if (!sample) {
+      stopReplay();
+      return false;
+    }
+    const [a, b] = sample.p,
+      mid = (a.x + b.x) / 2,
+      z = Math.max(4.7, (b.x - a.x + 3.1) / cam.aspect) / 0.48;
+    for (const saved of sample.p) {
+      const f = { ...saved };
+      f.root.position.x = f.shadow.position.x = f.x;
+      f.trail.visible = false;
+      pose(
+        f,
+        sample.time,
+        f.action,
+        f.action ? clamp(f.age / duration(f, moves)) : 0,
+        f.walk,
+        f.guard,
+        dt,
+      );
+      castEffects(f, sample.p[1 - f.slot]);
+    }
+    cam.position.set(mid, 1.28 + z * 0.132, z);
+    cam.lookAt(mid, 1.42, 0);
+    R.render(scene, cam);
+    return true;
+  }
   $("play").onclick = start;
   $("pause").onclick = () => press("p");
   $("back").onclick = askExit;
@@ -1917,6 +2547,10 @@ async function boot() {
     }
     gamepad();
     network(now);
+    if (state === "result" && replayAt !== null && replayFrame(now, dt)) {
+      requestAnimationFrame(frame);
+      return;
+    }
     for (let button of padButtons)
       button.classList.toggle("active", keys.has(button.dataset.k));
     heatClock.value = clock;
@@ -1983,19 +2617,36 @@ async function boot() {
           }
         }
       }
+      if (
+        !practice &&
+        !stalled &&
+        (state === "fight" || (state === "end" && clock - victoryAt < 0.38))
+      ) {
+        if (!tape.length || now - tape[tape.length - 1].at >= 30) {
+          tape.push({
+            at: now,
+            time: clock,
+            p: players.map((f) => ({ ...f })),
+          });
+          while (tape.length > 1 && now - tape[0].at > 1650) tape.shift();
+        }
+      }
       effects(dt);
       shake *= Math.exp(-dt * 18);
       for (let f of players) {
-        let u = f.action ? clamp(f.age / moves[f.action][0]) : 0;
+        let u = f.action ? clamp(f.age / duration(f, moves)) : 0;
         f.root.position.x = f.shadow.position.x = f.x;
         if (f.walk > 0.64 && clock >= f.nextFoot && state === "fight") {
           audio.play("step", 0.27, 0.74 + Math.random() * 0.15, f.x);
           f.nextFoot = clock + 0.235;
         }
         pose(f, clock, f.action, u, f.walk, f.guard, dt);
+        castEffects(f, players[1 - f.slot]);
         let t = f.trail;
         t.visible =
-          ["nova", "back", "jump", "sweep"].includes(f.action) &&
+          (f.action === "nova"
+            ? f.id !== 6
+            : ["back", "jump", "sweep"].includes(f.action)) &&
           u > 0.24 &&
           u < 0.65;
         t.position.set(f.x, f.action === "sweep" ? 0.55 : 1.27, 0.65);
@@ -2024,7 +2675,9 @@ async function boot() {
     let h = Math.max(menu ? 4.78 : 4.6, (span + 3.2) / cam.aspect),
       z = h / 0.48;
     const airborne = players.some(
-      (f) => ["jump", "back", "hop"].includes(f.action) && f.age < 0.63,
+      (f) =>
+        powerAirborne(f) ||
+        (["jump", "back", "hop"].includes(f.action) && f.age < 0.63),
     );
     airCam +=
       ((airborne ? 1 : 0) - airCam) * (1 - Math.exp(-dt * (airborne ? 13 : 8)));

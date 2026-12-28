@@ -61,6 +61,7 @@ const { chromium } = require("playwright"),
       }
     }
     await check("home", [
+      "hubOpen",
       "play",
       "practice",
       "friend",
@@ -128,7 +129,22 @@ const { chromium } = require("playwright"),
       await p.innerText("#stats"),
     );
     assert(Number(await p.innerText("#stat-hits")) > 0);
-    await check("card", ["again", "exit"]);
+    await check("card", ["again", "exit", "replay", "shareWin"]);
+    await p.tap("#replay");
+    await p.locator("#skipReplay").waitFor();
+    await p.locator("#skipReplay").waitFor({ state: "hidden" });
+    await p.evaluate(() => {
+      Object.defineProperty(navigator, "canShare", {
+        configurable: true,
+        value: () => false,
+      });
+    });
+    const [png] = await Promise.all([
+      p.waitForEvent("download"),
+      p.tap("#shareWin"),
+    ]);
+    assert.equal(png.suggestedFilename(), "Astra-Arena.png");
+    console.log("Replay & download OK");
     await p.tap("#again");
     await p.waitForFunction(
       () =>
@@ -141,6 +157,6 @@ const { chromium } = require("playwright"),
     await b.close();
   }
 })().catch((e) => {
-  console.error(e.message.slice(0, 320));
+  console.error(e.stack.slice(0, 550));
   process.exit(1);
 });

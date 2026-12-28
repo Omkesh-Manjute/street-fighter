@@ -1,4 +1,4 @@
-<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1,user-scalable=no"><title>Astra Arena VI</title><style>
+<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1,user-scalable=no"><title>Astra Arena VII</title><style>
 @font-face{font-family:B;src:url(data:font/woff2;base64,BTYPE)}
 @font-face{font-family:S;src:url(data:font/woff2;base64,STYPE)}
 *{box-sizing:border-box;touch-action:none;user-select:none}
@@ -215,19 +215,63 @@ body:has(#msg.salute) nav,body:has(#msg.salute) #stageTag{visibility:hidden}
 @media(min-aspect-ratio:1/1) and (max-aspect-ratio:1.45/1){footer button:is(#play,#practice,#tournament,#friend){padding:.55em .65em;font-size:3vw}}
 @media(max-aspect-ratio:1/1){#practice{font-size:min(5.4vw,3.1vh);padding:.46em;min-height:36px}#tournament{grid-area:1/1}footer{bottom:4vh;padding:0 6vw}#training{bottom:auto;top:24%}}
 @media(max-width:640px){#training{gap:3px}#training button{padding:0 6px;font-size:10px}#training #recenter{padding:0 6px}}
-</style><body class=menu><div id=world hidden></div><div id=tools><button id=help aria-label="Controls"><svg viewBox="0 0 32 32" aria-hidden=true fill=none stroke=currentColor stroke-width="2.8" stroke-linecap=round stroke-linejoin=round><path d="M10 12a6 6 0 1 1 9 5q-3 1-3 4M16 26h.01"/></svg></button><button id=volume aria-label="Audio settings"><svg viewBox="0 0 32 32" aria-hidden=true fill=none stroke=currentColor stroke-width="2.8" stroke-linecap=round stroke-linejoin=round><path d="M4 12h5l7-6v20l-7-6H4ZM21 11q5 5 0 10M25 7q9 9 0 18"/></svg></button></div><div id=loader>ASTRA ARENA VI<div id=progress>LOADING FIGHTERS</div></div><main><button id=profile>Player</button><small id=edition>◆ &nbsp; VOL. VI &nbsp; ◆</small><h1>ASTRA <em>ARENA</em></h1><small><button id=swap>VEER ›</button> <button id=p2>NIRA ›</button> <button id=arena>MOONFALL TEMPLE ›</button></small><footer><button id=practice>PRACTICE</button><button id=play>VS CPU</button><button id=tournament>TOURNAMENT</button><button id=friend>PLAY FRIEND</button></footer></main>
+#hubOpen{position:fixed;bottom:1vh;right:2.1vw;font:600 clamp(10px,1.6vh,14px) S;padding:9px 13px;color:#ffda8b;background:#08142ce0;border:1px solid #ffda8b66;border-radius:20px}
+#rewards{color:#76ffcf;font:600 clamp(11px,2vh,15px) S;margin-top:7px}
+#rewards:empty{display:none}
+#shareWin,#replay{font:600 13px S;padding:10px 12px}
+#result>div{min-width:min(380px,94vw)}
+#result button{padding:9px 12px;margin:3px 1px}
+#hub,#lobby,#guide,#result>div{max-height:94dvh;overflow:auto;overscroll-behavior:contain}
+#hub *,#lobby *,#guide *,#result>div *{touch-action:pan-y}
+#hub{width:490px;text-align:left;padding:20px;color:white}
+#hub h2{margin:0;font:40px B;color:#ffda8b}
+#hub p{font-size:13px;line-height:1.45;margin:7px 0}
+#hub label{display:flex;justify-content:space-between;align-items:center;gap:9px;font:600 13px S;margin:11px 0;color:#ccdeef}
+#hub select,#hub button,#cupLinks button,#cupStart{border:1px solid #93a4bf59;background:#101e34;color:#f5f6ff;padding:8px;border-radius:8px;font:600 13px S}
+#hub input[type=range]{touch-action:none;width:54%;accent-color:#f3c96d;padding:0}
+#hub input[type=checkbox],#fair{width:auto;accent-color:#ffc359}
+#hub #doneHub{float:right}
+#hub #boss{color:#ffdb8b}
+#careerInfo,#daily{color:#7ff2db}
+#hub summary{cursor:pointer;color:#ffd578;font-weight:bold;font-size:14px;padding:8px 0}
+#hub details{border-top:1px solid #ffffff20;margin-top:10px}
+#cupLinks a{font:14px S;color:#98ffdb;display:inline-block;padding:8px}
+#cupLinks p{margin:5px}
+#ruleLine{font:13px S;margin:8px}
+#intro{position:absolute;top:27%;width:100%;font:clamp(15px,3vh,32px) B;color:white;letter-spacing:.03em;text-shadow:0 2px 7px black;pointer-events:none}
+#intro span{display:inline-block;background:linear-gradient(90deg,transparent,#050c1dee 24%,#050c1dee 76%,transparent);padding:7px 7vw}
+#stageTag{white-space:nowrap}
+#skipReplay{position:absolute;top:13%;left:50%;transform:translateX(-50%);font:16px B;letter-spacing:1px;padding:7px 16px;color:#ffdb8b}
+body.replaying #result,body.replaying #intro,body.replaying #role,body.replaying #ping,body.replaying nav,body.replaying header,body.replaying #tools,body.replaying #back,body.replaying #pause,body.replaying #stageTag,body.replaying #msg{visibility:hidden}
+@media(max-aspect-ratio:1/1){#hubOpen{top:7.8vh;bottom:auto;right:50%;transform:translateX(50%);padding:5px 13px}#edition{padding-top:14vh}#result button{font-size:13px;padding:9px 7px}#stageTag{font-size:10px;top:21%}}
+@media(min-aspect-ratio:1/1) and (max-width:1050px){#hubOpen{top:2vh;bottom:auto;left:calc(4vw + 132px);right:auto;padding:7px 9px}#edition{visibility:hidden}}
+@media(min-aspect-ratio:1/1) and (max-width:700px){#hubOpen{left:3vw;top:16vh}#swap,#p2{min-width:20vw}#swap:after,#p2:after{letter-spacing:0;font-size:8px}}
+@media(max-height:410px){#result button{padding:7px 10px;font-size:13px}#result #match{font-size:10px}#stats b{font-size:18px}#result #vote{font-size:11px}}
+@media(max-width:350px){#result button{padding:7px 5px;font-size:12px}}
+#stageTag.warning{background:#b33314;color:white}#boss:disabled{opacity:.65}#skipReplay{z-index:10;pointer-events:auto}
+</style><body class=menu><div id=world hidden></div><div id=tools><button id=help aria-label="Controls"><svg viewBox="0 0 32 32" aria-hidden=true fill=none stroke=currentColor stroke-width="2.8" stroke-linecap=round stroke-linejoin=round><path d="M10 12a6 6 0 1 1 9 5q-3 1-3 4M16 26h.01"/></svg></button><button id=volume aria-label="Audio settings"><svg viewBox="0 0 32 32" aria-hidden=true fill=none stroke=currentColor stroke-width="2.8" stroke-linecap=round stroke-linejoin=round><path d="M4 12h5l7-6v20l-7-6H4ZM21 11q5 5 0 10M25 7q9 9 0 18"/></svg></button></div><div id=loader>ASTRA ARENA VII<div id=progress>LOADING FIGHTERS</div></div><main><button id=hubOpen>★ Career</button><button id=profile>Player</button><small id=edition>◆ &nbsp; VOL. VII &nbsp; ◆</small><h1>ASTRA <em>ARENA</em></h1><small><button id=swap>VEER ›</button> <button id=p2>NIRA ›</button> <button id=arena>MOONFALL TEMPLE ›</button></small><footer><button id=practice>PRACTICE</button><button id=play>VS CPU</button><button id=tournament>TOURNAMENT</button><button id=friend>PLAY FRIEND</button></footer></main>
 <section><div class=combo id=combo0></div><div class=combo id=combo1></div><div id=cinema></div><div id=special></div><header><aside><span id=leftName>VEER</span><label id=leftHero></label> <em id=w0></em><div><i id=h0></i></div><div><i id=e0></i></div></aside><strong><span id=time></span><small id=round></small></strong><aside><em id=w1></em> <label id=rightHero></label><span id=rightName>NIRA</span><div><i id=h1></i></div><div><i id=e1></i></div></aside></header><button id=back aria-label="Leave match"><svg viewBox="0 0 32 32" aria-hidden=true fill=none stroke=currentColor stroke-width="2.8" stroke-linecap=round stroke-linejoin=round><path d="M15 6 5 16l10 10M6 16h21"/></svg></button> <label id=role hidden></label> <button id=pause aria-label="Pause or resume">Ⅱ</button><div id=msg hidden></div>
 <nav><div id=stick role=group aria-label="Move, up to jump, down for a sweep"><span>‹</span><span>›</span><div id=knob></div></div>
 <div class=pad><button data-k=l aria-label="Guard"><svg viewBox="0 0 32 32" aria-hidden=true fill=none stroke=currentColor stroke-width="2.8" stroke-linecap=round stroke-linejoin=round><rect x="6" y="6" width="20" height="20" rx="2"/></svg></button><button data-k=k aria-label="Kick"><svg viewBox="0 0 32 32" aria-hidden=true fill=none stroke=currentColor stroke-width="2.8" stroke-linecap=round stroke-linejoin=round><circle cx="16" cy="16" r="11"/></svg></button><button data-k=j aria-label="Punch"><svg viewBox="0 0 32 32" aria-hidden=true fill=none stroke=currentColor stroke-width="2.8" stroke-linecap=round stroke-linejoin=round><path d="M7 7l18 18M7 25 25 7"/></svg></button><button data-k=i id=nova aria-label="Power / Astra"><svg viewBox="0 0 32 32" aria-hidden=true fill=none stroke=currentColor stroke-width="2.8" stroke-linecap=round stroke-linejoin=round><path d="M16 5 28 26H4Z"/></svg></button></div></nav>
-<div id=training hidden><button id=targetMode aria-label="Change training opponent"></button><button id=lesson aria-label="Next practice move"></button><button id=recenter aria-label="Reset practice">↻</button></div><div id=stageTag hidden></div><div id=ping hidden></div><div id=result hidden><div><small id=match>DUEL COMPLETE</small><h2 id=winner></h2><div id=score></div><div id=stats aria-label="Your match stats"><div><b id=stat-hits>0</b>Hits</div><div><b id=stat-best>0</b>Best combo</div><div><b id=stat-blocks>0</b>Blocks</div></div><p id=vote aria-live=polite></p><button id=again>Rematch</button> <button id=exit>Exit</button></div></div><div id=recover hidden role=status>RECONNECTING…<div><button id=retry>Retry now</button> <button id=quit>Leave duel</button></div></div></section>
+<div id=training hidden><button id=targetMode aria-label="Change training opponent"></button><button id=lesson aria-label="Next practice move"></button><button id=recenter aria-label="Reset practice">↻</button></div><div id=intro hidden><span></span></div><button id=skipReplay hidden>REPLAY · SKIP</button><div id=stageTag hidden></div><div id=ping hidden></div><div id=result hidden><div><small id=match>DUEL COMPLETE</small><h2 id=winner></h2><div id=score></div><div id=stats aria-label="Your match stats"><div><b id=stat-hits>0</b>Hits</div><div><b id=stat-best>0</b>Best combo</div><div><b id=stat-blocks>0</b>Blocks</div></div><div id=rewards></div><p id=vote aria-live=polite></p><button id=again>Rematch</button> <button id=replay>Replay</button> <button id=shareWin>Share</button> <button id=exit>Exit</button></div></div><div id=recover hidden role=status>RECONNECTING…<div><button id=retry>Retry now</button> <button id=quit>Leave duel</button></div></div></section>
 <dialog id=leaveBox><h2>LEAVE DUEL?</h2><p>This ends the room for both players.</p><button id=stay>Stay</button><button id=confirmLeave>Leave</button></dialog>
+<dialog id=hub><button id=doneHub>Done</button><h2>MY ARENA</h2>
+<p id=careerInfo></p><p id=daily></p><p id=lastSet></p><p id=medals></p>
+<button id=randomPair>Shuffle fighters</button> <button id=boss>Secret rival</button>
+<label>CPU level<select id=level><option value=0>Easy</option><option value=2>Normal</option><option value=5>Hard</option></select></label>
+<label>Fighter finish<select id=skin><option value=0>Original</option><option value=1>Arctic · 1 win</option><option value=2>Ember · 3 wins</option><option value=3>Royal · 1 crown</option></select></label>
+<details><summary>Mobile controls &amp; graphics</summary>
+<label>Button size<input id=scale type=range min=80 max=115 step=5></label>
+<label>Move inward<input id=reach type=range min=0 max=8></label>
+<label>Left-handed<input type=checkbox id=flip></label><label>Low graphics<input type=checkbox id=low></label></details>
+<details><summary>Special powers</summary><div id=powerList></div></details></dialog>
 <dialog id=settings><h2>AUDIO</h2><label>Music<input id=music type=range min=0 max=100></label><label>Effects<input id=effects type=range min=0 max=100></label><form method=dialog><button value=ok>Done</button></form></dialog>
 <dialog id=ladder aria-labelledby=tourTitle><button id=dismiss aria-label="Close tournament">×</button><small>ASTRA CUP</small><h2 id=tourTitle></h2><div id=path></div><div id=meet></div><small id=tourArena></small><p id=tip></p><button id=begin>FIGHT</button><button id=newRun hidden></button></dialog><dialog id=guide><h2>CONTROLS</h2><div id=legend></div><p>↑ Jump · ↑ + ○ Flying kick · ↓ + ○ Sweep<br>Back + ○ Spin · Back + □ Dodge<br>Forward + × Lunge · Back + × Body shot<br>Double × up close for an elbow.</p><p>△ delivers a body shot or lunge. Gold unlocks Astra at full charge or 25 enemy HP or less. Press P to pause offline.</p><form method=dialog><button value=ok>Got it</button></form></dialog>
 <dialog id=profileBox><h2>YOUR NAME</h2><form method=dialog><input id=nickname maxlength=16 autocomplete=nickname aria-label="Player name" placeholder="Player name"><button id=save>Save</button></form></dialog>
 <dialog id=lobby><h2>FRIEND DUEL</h2><p>Host plays left · Guest plays right</p>
 <input id=player maxlength=16 placeholder="Your name" aria-label="Your name" autocomplete=nickname>
 <div id=invitation hidden>Invitation received</div>
-<label id=routeChoice style="display:block;font:13px S;padding:3px"><input type=checkbox id=onlyRelay style="width:auto;vertical-align:middle"> Relay only · skip direct connection</label><div id=actions><button id=host>Create room</button><input id=room maxlength=8 placeholder="Room code" autocomplete=off><button id=join>Join</button></div>
+<label id=routeChoice style="display:block;font:13px S;padding:3px"><input type=checkbox id=onlyRelay style="width:auto;vertical-align:middle"> Relay only · skip direct connection</label><div id=ruleLine><label><input type=checkbox id=fair> Equal stats</label> · <button id=cupStart>4-player cup</button></div><div id=cupLinks hidden></div><div id=actions><button id=host>Create room</button><input id=room maxlength=8 placeholder="Room code" autocomplete=off><button id=join>Join</button></div>
 <div id=share hidden><div id=code></div><input readonly id=linkText aria-label="Invite link"><br><button id=copy>Copy link</button> <a id=whats target=_blank rel="noopener noreferrer">WhatsApp ↗</a></div>
 <p id=status aria-live=polite></p><button id=close>Back</button></dialog>
 <template id=track>@@PULSE@@</template><template id=sounds>@@IMPACT@@</template><template id=atlas>@@WORLDS@@</template><template id=scenery>@@SUN@@|@@CITY@@</template><script>@@BUNDLE@@</script></body></html>

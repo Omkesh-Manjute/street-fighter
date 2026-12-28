@@ -1,4 +1,4 @@
-# Astra Arena VI
+# Astra Arena VII
 
 Open [the self-contained game](../public/astra.html) in Chrome. Download the raw file first when viewing on GitHub. The existing web app also serves it at /astra.html. The CPU mode runs offline. Landscape recommended on mobile.
 
@@ -19,7 +19,7 @@ Cycle the arena button through Aurora Fjord, Eclipse Forge, Blossom Pass, Storm 
 | Vanguard | Lunging strike | Shockwave |
 | Paladin | Spinning back kick | Sunder |
 
-The new fighters have signature CPU tactics. Astra finishers share a captured strike with individual effects. Boxing stance, roundhouse, spin, body shot, elbow, hit and fall use retargeted Mixamo animation.
+The new fighters have signature CPU tactics. Each Astra uses separate timing, range and effects. In roster order, the powers are a rush punch, aerial double kick, gravity pull, knockback spin, triple punch, health drain, ground wave and guard breaker. Jump over low attacks and dodge Sunder. The Career panel lists counters. Boxing stance, roundhouse, spin, body shot, elbow, hit and fall use retargeted Mixamo animation.
 
 ## Practice and match stats
 
@@ -27,11 +27,23 @@ Choose your two fighters and arena, then Practice. The timer is disabled and Ast
 
 After a match the scorecard counts your unblocked hits, longest chain and successful blocks across all rounds. The host sends each player's totals at match end. A rematch starts new totals.
 
+Replay shows the last 1.65 seconds in slow motion. Share opens native file sharing on supported devices or downloads the image. On fallback, tap WhatsApp afterwards to share the game link. Add the downloaded image manually if desired. The public challenge link omits private room codes.
+
+## Career
+
+Wins, fighter medals, daily objectives, trial stars, crowns, the last friend series tally and options are local to this browser. Practice does not award medals. The daily objective uses the local calendar and checks a single completed match. Arctic and Ember tints unlock at one and three wins. A tournament crown unlocks Royal and the Eclipse challenge in Career. Tints are local. Choose a CPU level, shuffle the matchup, adjust control size or position, reverse hands, or reduce rendering resolution here.
+
 ## Tournament
 
 Choose your fighter and Tournament. Face all seven rivals in succession and win two rounds per fight. Retry a loss at the same stage. Your next opponent is saved in this browser after victory until you win the final. Friend matches remain separate.
 
+Earn bonus stars for winning with the first clean hit, a three-hit chain, a round within 30 seconds, or a counter after three blocks in stages one through four respectively. The last three stars require victory starting at half health, overcoming a rival who adapts to repeated attacks and defeating a final opponent who powers up at half health. Eclipse is a bonus encounter with a red variant of Vesper or Kaal. Jump the pulse every ten seconds to avoid taking damage.
+
 ## Friend rooms
+
+Each duel is part of a best-of-five. A player wins the series on three match victories. The next rematch starts a new series. The last score stays in Career after leaving. Equal stats removes speed, damage and charging passives. Each fighter keeps their own power.
+
+For a casual 4-player cup use the hosted page. The organizer opens Play Friend, chooses 4-player cup and sends a different seat link to each friend before joining semi A. Players B left and B right join the other semifinal. Each pair plays one match with equal stats. Both winners tap Join final. Stay in the room while waiting. Rooms use the relay, with up to four minutes to pair. Links are for trusted participants, with no independent server verification of who won. Keep them private. The cup cannot resume after closing the page.
 
 Open /astra.html on both devices. Choose a display name and Play Friend, then Create room. Copy the private URL or use WhatsApp. The guest opens the URL, enters a name and taps Join duel. Manual codes still work. The host selects the arena and both fighters. The host is on the left. Return to the game immediately after sharing, and keep both windows active. Unused invites expire after four minutes. Press Rematch after a match. The opponent accepts or leaves. A new match resets the score and health in the current room. Either player can request a rematch. If game updates stop for about two seconds, the game waits for reconnection. Keep both pages open. Retry now forces a fresh relay connection using the same tab’s seat key. Closing or refreshing a tab loses its player session. Choose Leave duel to exit manually if the other player cannot reconnect. Older versions cannot join.
 
@@ -51,6 +63,9 @@ With Chrome installed, run the following from astra. The optional Playwright dep
 
 ```sh
 npm install --no-save --package-lock=false playwright
+node practice.cjs
+node powers.cjs
+node cup.cjs https://example.com/astra.html --local
 node rematch.cjs https://example.com/astra.html --local
 ```
 

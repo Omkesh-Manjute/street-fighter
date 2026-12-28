@@ -9,7 +9,14 @@ async function run(browser) {
   async function open(address) {
     const p = await browser.newPage({
       hasTouch: true,
-      viewport: { width: 844, height: 390 },
+      isMobile: true,
+      deviceScaleFactor: 1,
+      userAgent:
+        "Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Mobile Safari/537.36",
+      viewport:
+        address === url
+          ? { width: 844, height: 390 }
+          : { width: 390, height: 844 },
     });
     p.setDefaultTimeout(45000);
     p.on("pageerror", (e) => {
@@ -41,6 +48,7 @@ async function run(browser) {
   await host.tap("#friend");
   await host.fill("#player", "Orion");
   await host.check("#onlyRelay");
+  await host.check("#fair");
   await host.tap("#host");
   await host.locator("#whats").waitFor();
   const invite = await host.inputValue("#linkText");
@@ -149,6 +157,8 @@ async function run(browser) {
     }
     assert.equal(await host.innerText("#winner"), "VICTORY");
     assert.equal(await guest.innerText("#winner"), "DEFEAT");
+    assert((await host.innerText("#rewards")).includes(match + " – 0"));
+    assert((await guest.innerText("#rewards")).includes("0 – " + match));
     const [first, second] = match % 2 ? [guest, host] : [host, guest];
     await first.tap("#again");
     await second.getByText("Accept rematch", { exact: true }).tap();
